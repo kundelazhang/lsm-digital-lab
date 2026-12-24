@@ -28,14 +28,14 @@ function agentReports(comments) {
     const latest = matches[matches.length - 1];
     if (!latest) return {id,role,scope,status:"No report",reportedAt:null,reporter:null,acknowledged:false,url:null,summary:"尚无可识别的角色汇报"};
     const body = latest.body || "";
-    const statusMatch = body.match(/(?:\\*\\*)?Status\\s*[:：]\\s*([^\\n*]+)/i);
-    const status = statusMatch ? statusMatch[1].trim().replace(/\\*+$/,"") : (/ACK V1\\.1/i.test(body) ? "Acknowledged" : "Reported");
+    const statusMatch = body.match(/(?:\*\*)?Status\s*[:：]\s*([^\n*]+)/i);
+    const status = statusMatch ? statusMatch[1].trim().replace(/\*+$/,"") : (/ACK V1\.1/i.test(body) ? "Acknowledged" : "Reported");
     return {
       id,role,scope,status,reportedAt:latest.created_at,
       reporter:latest.user?.login || null,
-      acknowledged:/ACK V1\\.1/i.test(body),
+      acknowledged:/ACK V1\.1/i.test(body),
       url:latest.html_url || latest.url || null,
-      summary:body.replace(/<[^>]*>/g," ").replace(/\\s+/g," ").slice(0,280)
+      summary:body.replace(/<[^>]*>/g," ").replace(/\s+/g," ").slice(0,280)
     };
   });
 }
