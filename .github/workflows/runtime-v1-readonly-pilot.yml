@@ -1,0 +1,50 @@
+name: Runtime V1 Read-Only Pilot
+
+on:
+  push:
+    branches:
+      - feat/runtime-pilot-20261225
+
+permissions:
+  contents: read
+  issues: read
+
+concurrency:
+  group: runtime-v1-readonly-pilot
+  cancel-in-progress: true
+
+jobs:
+  agent06-read-report-smoke:
+    name: AGENT-06 read/report-only execution smoke test
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Verify runtime host and read assigned Nexus Chat task
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          node <<'NODE'
+          const url = 'https://api.github.com/repos/kundelazhang/lsm-digital-lab/issues/2';
+          const response = await fetch(url, {
+            headers: {
+              'Accept': 'application/vnd.github+json',
+              'Authorization': `Bearer ${process.env.GH_TOKEN}`,
+              'X-GitHub-Api-Version': '2022-11-28'
+            }
+          });
+          if (!response.ok) throw new Error(`GitHub read failed: HTTP ${response.status}`);
+          const issue = await response.json();
+          if (issue.number !== 2 || !issue.title.includes('Nexus Chat MVP')) {
+            throw new Error('Unexpected task identity; refusing to continue.');
+          }
+          console.log('RUNTIME_HOST=github-actions');
+          console.log('AGENT_ROLE=AGENT-06_INTEGRATOR_PILOT');
+          console.log('PERMISSION=READ_REPORT_ONLY');
+          console.log(`TASK=#${issue.number} ${issue.title}`);
+          console.log(`TASK_STATE=${issue.state}`);
+          console.log(`TASK_UPDATED_AT=${issue.updated_at}`);
+          console.log('TASK_READ=VERIFIED');
+          console.log('WRITE_ACTIONS=NONE');
+          console.log('DEPLOYMENT=NONE');
+          console.log('PAID_MODEL_CALL=NONE');
+          NODE
