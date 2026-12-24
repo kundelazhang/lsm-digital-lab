@@ -77,7 +77,7 @@ const server = http.createServer(async (req,res) => {
       return res.end(JSON.stringify({error:"Unable to load GitHub project data",detail:error.message,source:"GitHub REST API",fetchedAt:new Date().toISOString()}));
     }
   }
-  const relative = routes.get(pathname) || pathname.replace(/^\\/+/, "");
+  const relative = routes.get(pathname) || pathname.replace(/^\/+/, "");
   const file = path.resolve(root, relative);
   if (!file.startsWith(root + path.sep) && file !== path.join(root,"index.html")) { res.writeHead(403); return res.end("Forbidden"); }
   fs.stat(file, (err,stat) => {
