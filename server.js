@@ -4,12 +4,52 @@ const path = require("node:path");
 const root = __dirname;
 const types = {".html":"text/html; charset=utf-8",".css":"text/css; charset=utf-8",".js":"text/javascript; charset=utf-8",".json":"application/json; charset=utf-8",".svg":"image/svg+xml"};
 const routes = new Map([["/","index.html"],["/console","console.html"],["/console/","console.html"]]);
-const server = http.createServer((req,res) => {
+
+async function githubJson(endpoint) {
+  const response = await fetch("https://api.github.com/repos/kundelazhang/k-ticket/" + endpoint, {
+    headers: { "Accept": "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28", "User-Agent": "LSM-Control-Tower" },
+    signal: AbortSignal.timeout(9000)
+  });
+  if (!response.ok) throw new Error("GitHub API returned " + response.status);
+  return response.json();
+}
+async function controlTowerData() {
+  const [issues, pulls] = await Promise.all([
+    githubJson("issues?state=all&per_page=30&sort=updated&direction=desc"),
+    githubJson("pulls?state=all&per_page=20&sort=updated&direction=desc")
+  ]);
+  return {
+    source: "GitHub REST API · kundelazhang/k-ticket",
+    fetchedAt: new Date().toISOString(),
+    issues: issues.filter(x => !x.pull_request).map(x => ({
+      number: x.number, title: x.title, state: x.state, updatedAt: x.updated_at,
+      url: x.html_url, comments: x.comments, labels: (x.labels || []).map(l => l.name),
+      assignees: (x.assignees || []).map(a => a.login), milestone: x.milestone?.title || null
+    })),
+    pulls: pulls.map(x => ({
+      number: x.number, title: x.title, state: x.state, draft: x.draft,
+      updatedAt: x.updated_at, url: x.html_url, head: x.head.ref, base: x.base.ref,
+      mergedAt: x.merged_at
+    }))
+  };
+}
+
+const server = http.createServer(async (req,res) => {
   let pathname;
   try { pathname = decodeURIComponent(new URL(req.url, "http://localhost").pathname); }
   catch { res.writeHead(400); return res.end("Bad request"); }
+  if (pathname === "/api/control-tower") {
+    try {
+      const data = await controlTowerData();
+      res.writeHead(200, {"Content-Type":"application/json; charset=utf-8","Cache-Control":"no-store","X-Data-Source":"GitHub REST API"});
+      return res.end(JSON.stringify(data));
+    } catch (error) {
+      res.writeHead(502, {"Content-Type":"application/json; charset=utf-8","Cache-Control":"no-store"});
+      return res.end(JSON.stringify({error:"Unable to load GitHub project data",detail:error.message,source:"GitHub REST API",fetchedAt:new Date().toISOString()}));
+    }
+  }
   const relative = routes.get(pathname) || pathname.replace(/^\/+/, "");
-  let file = path.resolve(root, relative);
+  const file = path.resolve(root, relative);
   if (!file.startsWith(root + path.sep) && file !== path.join(root,"index.html")) { res.writeHead(403); return res.end("Forbidden"); }
   fs.stat(file, (err,stat) => {
     if (err || !stat.isFile()) { res.writeHead(404,{"Content-Type":"text/plain; charset=utf-8"}); return res.end("Not found"); }
