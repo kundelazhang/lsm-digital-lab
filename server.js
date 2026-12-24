@@ -24,7 +24,7 @@ function agentReports(comments) {
     ["AGENT-07","INDEPENDENT AUDITOR","独立安全审计"]
   ];
   return roles.map(([id,role,scope]) => {
-    const matches = comments.filter(c => new RegExp(id.replace("-", "\\-"), "i").test(c.body || ""));
+    const matches = comments.filter(c => new RegExp(id, "i").test(c.body || "")).sort((a,b) => Date.parse(a.created_at || 0) - Date.parse(b.created_at || 0));
     const latest = matches[matches.length - 1];
     if (!latest) return {id,role,scope,status:"No report",reportedAt:null,reporter:null,acknowledged:false,url:null,summary:"尚无可识别的角色汇报"};
     const body = latest.body || "";
