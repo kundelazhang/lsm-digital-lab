@@ -18,12 +18,12 @@
 <aside class="side"><div class="side-label">WORKSPACE</div><a class="navitem active" href="/console"><span>▦</span>总览 Overview</a><a class="navitem" href="#ventures"><span>◇</span>项目 Ventures</a><a class="navitem" href="#agents"><span>◈</span>Agent Fleet</a><a class="navitem" href="#activity"><span>≋</span>活动记录</a><div class="side-label" style="margin-top:25px">SYSTEM</div><a class="navitem" href="/assets.html"><span>⌘</span>数字资产</a><a class="navitem" href="/"><span>↗</span>返回主站</a></aside>
 <main class="main">
 <div class="crumb">LSM Digital Lab / Workspace / Overview</div><h1>Control Tower</h1><p class="sub">统一查看项目组合、Agent 协作状态与近期活动。</p>
-<div class="notice"><span>⚠</span><div><strong>数据连接状态 · Preview mode</strong><br>当前页面为控制台第一阶段界面。下方数字与 Agent 状态均为演示占位，不代表真实运行数据；GitHub、Railway 与 Agent Runtime 尚未接入。</div></div>
+<div class="notice"><span>⚠</span><div><strong>数据连接状态 · GitHub read-only feed</strong><br>任务与 PR 来自 K-Ticket GitHub 公共仓库 API，页面载入时获取；Agent 在线状态、Railway 运行指标仍未接入。</div></div>
 <div class="stats">
 <div class="card"><div class="statlabel">项目 Ventures</div><div class="statvalue">03</div><div class="statfoot">项目登记概览 · 静态配置</div></div>
 <div class="card"><div class="statlabel">Agent Slots</div><div class="statvalue">07</div><div class="statfoot">角色规划数 · 非在线数</div></div>
-<div class="card"><div class="statlabel">进行中任务</div><div class="statvalue">—</div><div class="statfoot">等待任务源接入</div></div>
-<div class="card"><div class="statlabel">系统健康</div><div class="statvalue" style="font-size:22px;color:var(--amber)">未接入</div><div class="statfoot">尚无运行时健康检查</div></div>
+<div class="card"><div class="statlabel">进行中任务</div><div class="statvalue" id="openIssues">—</div><div class="statfoot">GitHub 当前打开的 Issue</div></div>
+<div class="card"><div class="statlabel">系统健康</div><div class="statvalue" id="openPRs" style="font-size:22px;color:var(--amber)">—</div><div class="statfoot">开放 PR · GitHub 实时读取</div></div>
 </div>
 <div class="sectionhead" id="ventures"><h2>项目组合 / Venture Portfolio</h2><span class="tag">STATIC REGISTRY</span></div>
 <div class="projects">
@@ -41,9 +41,34 @@
 <div class="card agent"><div class="avatar">IN</div><div><strong>AGENT-06 · Integrator</strong><small>集成与协调</small></div><span class="state">未连接</span></div>
 <div class="card agent"><div class="avatar">SA</div><div><strong>AGENT-07 · ISA</strong><small>独立安全审计</small></div><span class="state">未连接</span></div>
 </div>
-<div class="sectionhead" id="activity"><h2>近期活动 / Recent Activity</h2><span class="tag">NO LIVE FEED</span></div>
-<div class="card activity">活动流将在接入 GitHub Issues、Pull Requests 与 Agent Runtime 后显示。<br><br><b>下一步：</b>建立统一数据 API，接入任务、评论、部署和 Agent 心跳，并为每条数据标注来源与更新时间。</div>
+<div class="sectionhead" id="tasks"><h2>GitHub 任务 / Recent Issues</h2><span class="tag" id="feedStatus">CONNECTING</span></div><div class="card activity" id="issueFeed">正在读取 GitHub Issues…</div><div class="sectionhead"><h2>Pull Requests</h2><span class="tag">GITHUB SOURCE</span></div><div class="card activity" id="pullFeed">正在读取 Pull Requests…</div><div class="sectionhead" id="activity"><h2>数据来源 / Data Provenance</h2><span class="tag">READ ONLY</span></div>
+<div class="card activity" id="provenance">GitHub 数据尚未加载。Agent 心跳与部署运行时尚未连接，角色卡片仅代表岗位定义，不代表独立 Agent 正在运行。</div>
 </main></div>
-<footer class="foot"><span>LSM DIGITAL LAB · CONTROL TOWER</span><span>Preview v0.1 · Data integration pending</span></footer>
+<footer class="foot"><span>LSM DIGITAL LAB · CONTROL TOWER</span><span id="lastUpdated">Preview v0.2 · GitHub feed loading</span></footer>
 </div>
-</body></html>
+<script>
+const esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const date=s=>s?new Date(s).toLocaleString():"—";
+async function loadFeed(){
+ const status=document.getElementById("feedStatus");
+ status.textContent="LOADING";
+ try{
+  const response=await fetch("/api/control-tower",{cache:"no-store"});
+  const data=await response.json();
+  if(!response.ok)throw new Error(data.detail||"HTTP "+response.status);
+  document.getElementById("openIssues").textContent=data.issues.filter(x=>x.state==="open").length;
+  document.getElementById("openPRs").textContent=data.pulls.filter(x=>x.state==="open").length+" OPEN";
+  document.getElementById("issueFeed").innerHTML=data.issues.slice(0,12).map(x=>'<div style="padding:10px 0;border-bottom:1px solid #ffffff12"><div style="display:flex;gap:10px;justify-content:space-between;flex-wrap:wrap"><a href="'+esc(x.url)+'" target="_blank" rel="noopener"><b>#'+x.number+' · '+esc(x.title)+'</b></a><span class="tag">'+esc(x.state.toUpperCase())+'</span></div><div style="color:#91a2bc;font-size:11px;margin-top:5px">'+esc(x.labels.join(" · ")||"No labels")+' · '+x.comments+' comments · Updated '+esc(date(x.updatedAt))+'</div></div>').join("")||"No issues found.";
+  document.getElementById("pullFeed").innerHTML=data.pulls.slice(0,8).map(x=>'<div style="padding:10px 0;border-bottom:1px solid #ffffff12"><div style="display:flex;gap:10px;justify-content:space-between;flex-wrap:wrap"><a href="'+esc(x.url)+'" target="_blank" rel="noopener"><b>#'+x.number+' · '+esc(x.title)+'</b></a><span class="tag">'+(x.mergedAt?"MERGED":x.draft?"DRAFT":esc(x.state.toUpperCase()))+'</span></div><div style="color:#91a2bc;font-size:11px;margin-top:5px">'+esc(x.head)+' → '+esc(x.base)+' · Updated '+esc(date(x.updatedAt))+'</div></div>').join("")||"No pull requests found.";
+  status.textContent="CONNECTED";
+  document.getElementById("provenance").innerHTML="<b>Source:</b> "+esc(data.source)+"<br><b>Fetched:</b> "+esc(date(data.fetchedAt))+"<br><b>Refresh:</b> 每 5 分钟自动刷新，或重新载入页面。<br><b>Boundary:</b> GitHub Issue / PR 为实时读取；Agent 在线、真实执行进度、Railway 部署健康度尚未接入。";
+  document.getElementById("lastUpdated").textContent="GitHub data fetched "+date(data.fetchedAt);
+ }catch(error){
+  status.textContent="ERROR";
+  document.getElementById("issueFeed").textContent="GitHub 数据读取失败："+error.message;
+  document.getElementById("pullFeed").textContent="暂时无法读取 Pull Requests。";
+  document.getElementById("provenance").textContent="GitHub feed unavailable. 页面不会用模拟数据冒充真实数据。";
+ }
+}
+loadFeed();setInterval(loadFeed,300000);
+</script></body></html>
