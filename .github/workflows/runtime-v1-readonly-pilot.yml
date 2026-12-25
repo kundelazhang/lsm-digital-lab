@@ -7,44 +7,86 @@ on:
 
 permissions:
   contents: read
-  issues: read
+  issues: write
 
 concurrency:
   group: runtime-v1-readonly-pilot
   cancel-in-progress: true
 
 jobs:
-  agent06-read-report-smoke:
-    name: AGENT-06 read/report-only execution smoke test
+  agent06-read-report:
+    name: AGENT-06 read / process / report-only execution
     runs-on: ubuntu-latest
     timeout-minutes: 3
     steps:
-      - name: Verify runtime host and read assigned Nexus Chat task
+      - name: Read assigned task and publish bounded execution report
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           node <<'NODE'
-          const url = 'https://api.github.com/repos/kundelazhang/lsm-digital-lab/issues/2';
-          const response = await fetch(url, {
-            headers: {
-              'Accept': 'application/vnd.github+json',
-              'Authorization': `Bearer ${process.env.GH_TOKEN}`,
-              'X-GitHub-Api-Version': '2022-11-28'
-            }
-          });
-          if (!response.ok) throw new Error(`GitHub read failed: HTTP ${response.status}`);
-          const issue = await response.json();
-          if (issue.number !== 2 || !issue.title.includes('Nexus Chat MVP')) {
-            throw new Error('Unexpected task identity; refusing to continue.');
+          const api = 'https://api.github.com/repos/kundelazhang/lsm-digital-lab';
+          const headers = {
+            'Accept': 'application/vnd.github+json',
+            'Authorization': `Bearer ${process.env.GH_TOKEN}`,
+            'X-GitHub-Api-Version': '2022-11-28',
+            'Content-Type': 'application/json'
+          };
+
+          const taskResponse = await fetch(`${api}/issues/2`, { headers });
+          if (!taskResponse.ok) throw new Error(`Task read failed: HTTP ${taskResponse.status}`);
+          const task = await taskResponse.json();
+          if (task.number !== 2 || !task.title.includes('Nexus Chat MVP')) {
+            throw new Error('Unexpected task identity; refusing to report.');
           }
+
+          const report = [
+            '## AGENT-06 Runtime V1 execution report',
+            '',
+            '**Execution identity:** AGENT-06 INTEGRATOR PILOT (workflow-bound identity; not a persistent Agent credential)',
+            '**Runtime host:** GitHub-hosted Actions runner',
+            '**Permission boundary:** READ / REPORT ONLY',
+            '**Task:** #' + task.number + ' ' + task.title,
+            '**Task state at read time:** ' + task.state,
+            '**Task updated at:** ' + task.updated_at,
+            '',
+            '### Integration design output',
+            '1. Keep GitHub Issues as task references and engineering evidence, not as the primary chat message store.',
+            '2. Use stable IDs for workspace, project, channel, principal, message, thread, task link, evidence link, and audit event.',
+            '3. Every message/report should carry principal_id, role_id, project_id, channel_id, created_at, correlation_id, and provenance.',
+            '4. Agent reports must be append-only records linked to the assigned task; status claims must include evidence URLs and observed_at timestamps.',
+            '5. Enforce READ/REPORT-ONLY at the server/API boundary: task/context reads plus narrowly scoped report creation only; no source writes, PR mutations, deployments, secrets, or production operations.',
+            '6. Keep runtime_connected separate from identity_confirmed, permission_acknowledged, and task_reported. A successful job proves this execution only, not a persistent heartbeat.',
+            '',
+            '### Result and limits',
+            '- Task read: VERIFIED',
+            '- Report publication: this issue comment',
+            '- Code / PR / deployment / database changes: NONE',
+            '- Paid model calls: NONE',
+            '- This pilot is deterministic workflow execution, not autonomous LLM reasoning or a persistent worker.',
+            '- The workflow token has repository-level Issues write permission because GitHub does not provide issue-number-scoped GITHUB_TOKEN permissions. The script hard-codes only Issue #2 as its report destination.',
+            '',
+            '### Handoff / blockers',
+            'A persistent Agent identity, heartbeat/lease, and independently authenticated report endpoint remain unimplemented. Do not mark the seven-Agent fleet connected from this run alone.'
+          ].join('\\n');
+
+          const reportResponse = await fetch(`${api}/issues/2/comments`, {
+            method: 'POST',
+            headers,
+            body: JSON.stringify({ body: report })
+          });
+          if (!reportResponse.ok) {
+            const body = await reportResponse.text();
+            throw new Error(`Report write failed: HTTP ${reportResponse.status}: ${body}`);
+          }
+          const posted = await reportResponse.json();
+
           console.log('RUNTIME_HOST=github-actions');
           console.log('AGENT_ROLE=AGENT-06_INTEGRATOR_PILOT');
           console.log('PERMISSION=READ_REPORT_ONLY');
-          console.log(`TASK=#${issue.number} ${issue.title}`);
-          console.log(`TASK_STATE=${issue.state}`);
-          console.log(`TASK_UPDATED_AT=${issue.updated_at}`);
-          console.log('TASK_READ=VERIFIED');
-          console.log('WRITE_ACTIONS=NONE');
+          console.log(`TASK_READ=VERIFIED #${task.number}`);
+          console.log(`REPORT_WRITE=VERIFIED comment_id=${posted.id}`);
+          console.log('WRITE_SCOPE=ISSUE_2_COMMENT_ONLY_BY_SCRIPT');
+          console.log('SOURCE_CHANGES=NONE');
           console.log('DEPLOYMENT=NONE');
           console.log('PAID_MODEL_CALL=NONE');
           NODE
