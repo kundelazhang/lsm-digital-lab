@@ -52,20 +52,20 @@ jobs:
               `- Detail: ${detail}`,
               '- Permission: READ / REPORT ONLY',
               '- No source, PR, deployment, database, production, infrastructure, or paid-model action.'
-            ].join('\\n');
+            ].join('\n');
             return request(`/issues/${issue}/comments`, { method: 'POST', body: JSON.stringify({ body }) });
           }
 
           (async () => {
             const issues = await request('/issues?state=open&per_page=100&sort=created&direction=asc');
-            const queue = issues.filter(i => !i.pull_request && /^\\[AGENT-06\\]\\[READY\\]/i.test(i.title));
+            const queue = issues.filter(i => !i.pull_request && /^\[AGENT-06\]\[READY\]/i.test(i.title));
             let selected = null;
             for (const candidate of queue) {
               const history = await request(`/issues/${candidate.number}/comments?per_page=100`);
               const latest = [...history].reverse().find(c => c.user?.login === 'github-actions[bot]' && /<!-- AGENT06_STATUS:(CLAIMED|RUNNING|COMPLETED|BLOCKED) -->/.test(c.body));
               if (latest && /<!-- AGENT06_STATUS:COMPLETED -->/.test(latest.body)) continue;
               if (latest && /<!-- AGENT06_STATUS:(CLAIMED|RUNNING) -->/.test(latest.body)) {
-                const match = latest.body.match(/Observed at: ([^\\n]+)/);
+                const match = latest.body.match(/Observed at: ([^\n]+)/);
                 const age = match ? Date.now() - Date.parse(match[1]) : Infinity;
                 if (age < 20 * 60 * 1000) continue;
               }
@@ -75,7 +75,7 @@ jobs:
 
             if (!selected) {
               const msg = queue.length ? 'No eligible task: queue is empty, completed, or held by a fresh lease.' : 'No [AGENT-06][READY] task is currently queued.';
-              fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, `## AGENT-06 queue poll\\n\\n${msg}\\n\\nObserved: ${now()}\\n`);
+              fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, `## AGENT-06 queue poll\n\n${msg}\n\nObserved: ${now()}\n`);
               console.log('QUEUE_RESULT=IDLE');
               console.log(msg);
               return;
@@ -108,8 +108,8 @@ jobs:
               '- Permission: READ / REPORT ONLY',
               '- Paid model calls / source changes / deployment / DB / production operations: NONE',
               '- Worker type: scheduled ephemeral runner; not a persistent resident process.'
-            ].join('\\n');
-            fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, summary + '\\n');
+            ].join('\n');
+            fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, summary + '\n');
             console.log('QUEUE_RESULT=COMPLETED');
             console.log(`TASK_NUMBER=${issue.number}`);
             console.log(`FINAL_COMMENT_ID=${completed.id}`);
