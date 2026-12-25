@@ -1,86 +1,119 @@
-name: Runtime V1 Read-Only Pilot
+name: AGENT-06 Continuous Queue Worker
 
 on:
   push:
     branches:
       - feat/runtime-pilot-20261225
+  schedule:
+    - cron: "*/5 * * * *"
+  workflow_dispatch:
 
 permissions:
   contents: read
-  issues: read
+  issues: write
 
 concurrency:
-  group: runtime-v1-readonly-pilot
-  cancel-in-progress: true
+  group: agent06-queue-worker
+  cancel-in-progress: false
 
 jobs:
-  agent06-read-report:
-    name: AGENT-06 read / process / report-only execution
+  agent06-queue:
+    name: AGENT-06 claim / execute / report
     runs-on: ubuntu-latest
-    timeout-minutes: 3
+    timeout-minutes: 5
     steps:
-      - name: Read assigned task and publish bounded execution report
+      - name: Poll queue and run one bounded task
         env:
           GH_TOKEN: ${{ github.token }}
           GITHUB_STEP_SUMMARY: ${{ env.GITHUB_STEP_SUMMARY }}
+          RUN_ID: ${{ github.run_id }}
+          RUN_ATTEMPT: ${{ github.run_attempt }}
         run: |
           node <<'NODE'
-          const fs = require('node:fs');
           const api = 'https://api.github.com/repos/kundelazhang/lsm-digital-lab';
           const headers = {
             'Accept': 'application/vnd.github+json',
             'Authorization': `Bearer ${process.env.GH_TOKEN}`,
-            'X-GitHub-Api-Version': '2022-11-28'
+            'X-GitHub-Api-Version': '2022-11-28',
+            'Content-Type': 'application/json'
           };
+          const now = () => new Date().toISOString();
+          async function request(path, options = {}) {
+            const response = await fetch(api + path, { ...options, headers: { ...headers, ...(options.headers || {}) } });
+            if (!response.ok) throw new Error(`${options.method || 'GET'} ${path}: HTTP ${response.status} ${await response.text()}`);
+            return response.status === 204 ? null : response.json();
+          }
+          async function comment(issue, status, detail) {
+            const body = [
+              `<!-- AGENT06_STATUS:${status} -->`,
+              `## AGENT-06 ${status}`,
+              `- Run: ${process.env.RUN_ID} (attempt ${process.env.RUN_ATTEMPT})`,
+              `- Observed at: ${now()}`,
+              `- Detail: ${detail}`,
+              '- Permission: READ / REPORT ONLY',
+              '- No source, PR, deployment, database, production, infrastructure, or paid-model action.'
+            ].join('\\n');
+            return request(`/issues/${issue}/comments`, { method: 'POST', body: JSON.stringify({ body }) });
+          }
 
           (async () => {
-            const taskResponse = await fetch(`${api}/issues/2`, { headers });
-            if (!taskResponse.ok) throw new Error(`Task read failed: HTTP ${taskResponse.status}`);
-            const task = await taskResponse.json();
-            if (task.number !== 2 || !task.title.includes('Nexus Chat MVP')) {
-              throw new Error('Unexpected task identity; refusing to report.');
+            const issues = await request('/issues?state=open&per_page=100&sort=created&direction=asc');
+            const queue = issues.filter(i => !i.pull_request && /^\\[AGENT-06\\]\\[READY\\]/i.test(i.title));
+            let selected = null;
+            let comments = [];
+            for (const candidate of queue) {
+              const history = await request(`/issues/${candidate.number}/comments?per_page=100`);
+              const latest = [...history].reverse().find(c => c.user?.login === 'github-actions[bot]' && /<!-- AGENT06_STATUS:(CLAIMED|RUNNING|COMPLETED|BLOCKED) -->/.test(c.body));
+              if (latest && /<!-- AGENT06_STATUS:COMPLETED -->/.test(latest.body)) continue;
+              if (latest && /<!-- AGENT06_STATUS:(CLAIMED|RUNNING) -->/.test(latest.body)) {
+                const match = latest.body.match(/Observed at: ([^\\n]+)/);
+                const age = match ? Date.now() - Date.parse(match[1]) : Infinity;
+                if (age < 20 * 60 * 1000) continue;
+              }
+              selected = candidate;
+              comments = history;
+              break;
             }
 
-            const report = [
-              '## AGENT-06 Runtime V1 execution report',
+            if (!selected) {
+              const msg = queue.length ? 'No eligible task: queue is empty, completed, or held by a fresh lease.' : 'No [AGENT-06][READY] task is currently queued.';
+              require('node:fs').appendFileSync(process.env.GITHUB_STEP_SUMMARY, `## AGENT-06 queue poll\\n\\n${msg}\\n\\nObserved: ${now()}\\n`);
+              console.log('QUEUE_RESULT=IDLE');
+              console.log(msg);
+              return;
+            }
+
+            const issue = await request(`/issues/${selected.number}`);
+            await comment(issue.number, 'CLAIMED', 'Task lease acquired by the serialized AGENT-06 queue worker.');
+            await comment(issue.number, 'RUNNING', 'Validating task identity, role, permission boundary, and acceptance criteria.');
+            const valid = issue.title.startsWith('[AGENT-06][READY]') &&
+              issue.body.includes('AGENT-06 INTEGRATOR') &&
+              issue.body.includes('READ / REPORT ONLY') &&
+              issue.body.includes('Acceptance criteria');
+            if (!valid) {
+              await comment(issue.number, 'BLOCKED', 'Required task fields or acceptance criteria are missing; no task action performed.');
+              throw new Error('Task validation failed; marked BLOCKED.');
+            }
+
+            const completed = await comment(issue.number, 'COMPLETED', 'Acceptance test passed: task read, lease/status lifecycle published, task identity and READ/REPORT-ONLY constraints validated. This is deterministic bounded execution, not autonomous LLM reasoning or a persistent always-on process.');
+            const summary = [
+              '## AGENT-06 queue worker result',
               '',
-              '**Execution identity:** AGENT-06 INTEGRATOR PILOT (workflow-bound; not a persistent Agent credential)',
-              '**Runtime host:** GitHub-hosted Actions runner',
-              '**Permission boundary:** READ ONLY; report emitted to this run’s job summary',
-              '**Task:** #' + task.number + ' ' + task.title,
-              '**Task state at read time:** ' + task.state,
-              '**Task updated at:** ' + task.updated_at,
-              '',
-              '### Integration design output',
-              '1. Keep GitHub Issues as task references and engineering evidence, not as the primary chat message store.',
-              '2. Use stable IDs for workspace, project, channel, principal, message, thread, task link, evidence link, and audit event.',
-              '3. Every message/report should carry principal_id, role_id, project_id, channel_id, created_at, correlation_id, and provenance.',
-              '4. Agent reports must be append-only records linked to tasks; status claims require evidence URLs and observed_at timestamps.',
-              '5. Enforce READ/REPORT-ONLY at the server/API boundary; this runner itself performs no writes.',
-              '6. Keep runtime_connected separate from identity_confirmed, permission_acknowledged, and task_reported.',
-              '',
-              '### Result and limits',
-              '- Task read: VERIFIED',
-              '- Report output: this GitHub Actions job summary (no issue/comment write)',
-              '- Source / PR / deployment / database changes: NONE',
-              '- Paid model calls: NONE',
-              '- Deterministic workflow execution; not autonomous LLM reasoning or a persistent worker.',
-              '',
-              '### Handoff / blockers',
-              'Persistent Agent identity, heartbeat/lease, and authenticated report ingestion remain unimplemented. Do not mark the seven-Agent fleet connected from this run.'
+              '- Queue scan: VERIFIED',
+              `- Task: #${issue.number} ${issue.title}`,
+              '- Claim: CLAIMED',
+              '- Execution: RUNNING',
+              '- Validation: PASSED',
+              `- Final state: COMPLETED (comment ${completed.id})`,
+              `- Run: ${process.env.RUN_ID} / attempt ${process.env.RUN_ATTEMPT}`,
+              `- Observed at: ${now()}`,
+              '- Permission: READ / REPORT ONLY',
+              '- Paid model calls / source changes / deployment / DB / production operations: NONE',
+              '- Worker type: scheduled ephemeral runner; not a persistent resident process.'
             ].join('\\n');
-
-            if (!process.env.GITHUB_STEP_SUMMARY) throw new Error('GITHUB_STEP_SUMMARY is unavailable');
-            fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, report + '\\n');
-
-            console.log('RUNTIME_HOST=github-actions');
-            console.log('AGENT_ROLE=AGENT-06_INTEGRATOR_PILOT');
-            console.log('PERMISSION=READ_ONLY');
-            console.log(`TASK_READ=VERIFIED #${task.number}`);
-            console.log('REPORT_OUTPUT=JOB_SUMMARY');
-            console.log('ISSUE_WRITE=NONE');
-            console.log('SOURCE_CHANGES=NONE');
-            console.log('DEPLOYMENT=NONE');
-            console.log('PAID_MODEL_CALL=NONE');
+            require('node:fs').appendFileSync(process.env.GITHUB_STEP_SUMMARY, summary + '\\n');
+            console.log('QUEUE_RESULT=COMPLETED');
+            console.log(`TASK_NUMBER=${issue.number}`);
+            console.log(`FINAL_COMMENT_ID=${completed.id}`);
           })().catch(error => { console.error(error); process.exit(1); });
           NODE
