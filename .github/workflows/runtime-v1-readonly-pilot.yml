@@ -25,11 +25,11 @@ jobs:
       - name: Poll queue and run one bounded task
         env:
           GH_TOKEN: ${{ github.token }}
-          GITHUB_STEP_SUMMARY: ${{ env.GITHUB_STEP_SUMMARY }}
           RUN_ID: ${{ github.run_id }}
           RUN_ATTEMPT: ${{ github.run_attempt }}
         run: |
           node <<'NODE'
+          const fs = require('node:fs');
           const api = 'https://api.github.com/repos/kundelazhang/lsm-digital-lab';
           const headers = {
             'Accept': 'application/vnd.github+json',
@@ -60,7 +60,6 @@ jobs:
             const issues = await request('/issues?state=open&per_page=100&sort=created&direction=asc');
             const queue = issues.filter(i => !i.pull_request && /^\\[AGENT-06\\]\\[READY\\]/i.test(i.title));
             let selected = null;
-            let comments = [];
             for (const candidate of queue) {
               const history = await request(`/issues/${candidate.number}/comments?per_page=100`);
               const latest = [...history].reverse().find(c => c.user?.login === 'github-actions[bot]' && /<!-- AGENT06_STATUS:(CLAIMED|RUNNING|COMPLETED|BLOCKED) -->/.test(c.body));
@@ -71,13 +70,12 @@ jobs:
                 if (age < 20 * 60 * 1000) continue;
               }
               selected = candidate;
-              comments = history;
               break;
             }
 
             if (!selected) {
               const msg = queue.length ? 'No eligible task: queue is empty, completed, or held by a fresh lease.' : 'No [AGENT-06][READY] task is currently queued.';
-              require('node:fs').appendFileSync(process.env.GITHUB_STEP_SUMMARY, `## AGENT-06 queue poll\\n\\n${msg}\\n\\nObserved: ${now()}\\n`);
+              fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, `## AGENT-06 queue poll\\n\\n${msg}\\n\\nObserved: ${now()}\\n`);
               console.log('QUEUE_RESULT=IDLE');
               console.log(msg);
               return;
@@ -111,7 +109,7 @@ jobs:
               '- Paid model calls / source changes / deployment / DB / production operations: NONE',
               '- Worker type: scheduled ephemeral runner; not a persistent resident process.'
             ].join('\\n');
-            require('node:fs').appendFileSync(process.env.GITHUB_STEP_SUMMARY, summary + '\\n');
+            fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, summary + '\\n');
             console.log('QUEUE_RESULT=COMPLETED');
             console.log(`TASK_NUMBER=${issue.number}`);
             console.log(`FINAL_COMMENT_ID=${completed.id}`);
