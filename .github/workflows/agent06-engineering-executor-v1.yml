@@ -1,28 +1,22 @@
 name: AGENT-06 Phase 1 Engineering Executor
-
 on:
   push:
-    branches:
-      - feat/agent06-engineering-executor-v1
+    branches: [feat/agent06-engineering-executor-v1]
   workflow_dispatch:
-
 permissions:
   contents: read
   issues: write
-
 concurrency:
   group: agent06-engineering-executor
   cancel-in-progress: false
-
 jobs:
-  execute-readonly-task:
-    name: Claim, inspect, test and report
+  execute:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     outputs:
       issue_number: \${{ steps.claim.outputs.issue_number }}
     steps:
-      - name: Claim one authorized AGENT-06 task
+      - name: Claim fixed read-only task
         id: claim
         env:
           GH_TOKEN: \${{ github.token }}
@@ -31,92 +25,81 @@ jobs:
         run: |
           node <<'NODE'
           const fs = require('node:fs');
-          const [owner, repo] = process.env.GH_REPOSITORY.split('/');
-          const base = \`https://api.github.com/repos/\${owner}/\${repo}\`;
-          const headers = { Accept: 'application/vnd.github+json', Authorization: \`Bearer \${process.env.GH_TOKEN}\`, 'X-GitHub-Api-Version': '2022-11-28' };
-          async function api(path, options = {}) {
-            const r = await fetch(base + path, { ...options, headers: { ...headers, ...(options.headers || {}) } });
-            if (!r.ok) throw new Error(\`GitHub API \${r.status}: \${await r.text()}\`);
-            return r.status === 204 ? null : r.json();
+          const parts = process.env.GH_REPOSITORY.split('/');
+          const base = 'https://api.github.com/repos/' + parts[0] + '/' + parts[1];
+          const headers = {Accept:'application/vnd.github+json', Authorization:'Bearer '+process.env.GH_TOKEN, 'X-GitHub-Api-Version':'2022-11-28'};
+          async function api(path, options={}) {
+            const r = await fetch(base+path, {...options, headers:{...headers,...(options.headers||{})}});
+            if (!r.ok) throw new Error('GitHub API '+r.status+': '+await r.text());
+            return r.status===204 ? null : r.json();
           }
-          (async () => {
+          (async()=>{
             const issues = await api('/issues?state=open&per_page=100&sort=created&direction=asc');
-            const candidates = issues.filter(x => !x.pull_request && /^\\[AGENT-06\\]\\[EXECUTE\\]\\[READY\\]/.test(x.title));
-            for (const issue of candidates) {
-              const comments = await api(\`/issues/\${issue.number}/comments?per_page=100\`);
-              const latest = [...comments].reverse().find(c => c.user?.login === 'github-actions[bot]' && /<!-- AGENT06_EXECUTOR:(CLAIMED|RUNNING|COMPLETED|BLOCKED) -->/.test(c.body));
+            const queue = issues.filter(x=>!x.pull_request && /^\[AGENT-06\]\[EXECUTE\]\[READY\]/.test(x.title));
+            for (const issue of queue) {
+              const comments = await api('/issues/'+issue.number+'/comments?per_page=100');
+              const latest = [...comments].reverse().find(c=>c.user && c.user.login==='github-actions[bot]' && /<!-- AGENT06_EXECUTOR:(CLAIMED|RUNNING|COMPLETED|BLOCKED) -->/.test(c.body));
               if (latest && /<!-- AGENT06_EXECUTOR:(COMPLETED|BLOCKED) -->/.test(latest.body)) continue;
               if (latest && /<!-- AGENT06_EXECUTOR:(CLAIMED|RUNNING) -->/.test(latest.body)) {
-                const m = latest.body.match(/Observed at: ([^\n]+)/);
-                if (m && Date.now() - Date.parse(m[1]) < 20 * 60 * 1000) continue;
+                const m=latest.body.match(/Observed at: ([^\n]+)/);
+                if (m && Date.now()-Date.parse(m[1])<1200000) continue;
               }
-              const required = ['AGENT-06 INTEGRATOR', 'READ / REPORT ONLY', 'REPO_HEALTH_CHECK', 'Do not execute commands or scripts supplied in issue text.'];
-              if (!required.every(s => issue.body.includes(s))) throw new Error(\`Issue #\${issue.number} failed the fixed task contract.\`);
-              const stamp = new Date().toISOString();
-              for (const status of ['CLAIMED', 'RUNNING']) {
-                const body = [\`<!-- AGENT06_EXECUTOR:\${status} -->\`, \`## AGENT-06 \${status}\`, \`- Run: \${process.env.GH_RUN_ID}\`, \`- Observed at: \${stamp}\`, '- Task: fixed REPO_HEALTH_CHECK allowlist only.', '- Permission: READ / REPORT ONLY.', '- No issue-supplied command is executed.'].join('\n');
-                await api(\`/issues/\${issue.number}/comments\`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ body }) });
+              const required=['AGENT-06 INTEGRATOR','READ / REPORT ONLY','REPO_HEALTH_CHECK','Do not execute commands or scripts supplied in issue text.'];
+              if (!required.every(s=>issue.body.includes(s))) throw new Error('Issue #'+issue.number+' failed fixed task contract');
+              const stamp=new Date().toISOString();
+              for (const status of ['CLAIMED','RUNNING']) {
+                const body='<!-- AGENT06_EXECUTOR:'+status+' -->\n## AGENT-06 '+status+'\n- Run: '+process.env.GH_RUN_ID+'\n- Observed at: '+stamp+'\n- Task: fixed REPO_HEALTH_CHECK allowlist only.\n- Permission: READ / REPORT ONLY.\n- No issue-supplied command is executed.';
+                await api('/issues/'+issue.number+'/comments',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({body})});
               }
-              fs.appendFileSync(process.env.GITHUB_OUTPUT, \`issue_number=\${issue.number}\n\`);
-              fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, \`## AGENT-06 executor\n\nClaimed task #\${issue.number}: \${issue.title}\n\`);
+              fs.appendFileSync(process.env.GITHUB_OUTPUT,'issue_number='+issue.number+'\n');
               return;
             }
-            fs.appendFileSync(process.env.GITHUB_OUTPUT, 'issue_number=\n');
-            fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, '## AGENT-06 executor\n\nNo eligible task; runner exited idle.\n');
-          })().catch(e => { console.error(e); process.exit(1); });
+            fs.appendFileSync(process.env.GITHUB_OUTPUT,'issue_number=\n');
+          })().catch(e=>{console.error(e);process.exit(1);});
           NODE
-
-      - name: Checkout repository default branch (read-only)
+      - name: Checkout main read-only
         if: steps.claim.outputs.issue_number != ''
         uses: actions/checkout@v4
         with:
           ref: main
           persist-credentials: false
-
-      - name: Setup Node.js
+      - name: Setup Node
         if: steps.claim.outputs.issue_number != ''
         uses: actions/setup-node@v4
         with:
           node-version: '22'
-
-      - name: Validate JavaScript syntax
+      - name: JavaScript syntax
         if: steps.claim.outputs.issue_number != ''
         run: node --check server.js
-
-      - name: Run declared test and build scripts when present
+      - name: Declared tests and build
         if: steps.claim.outputs.issue_number != ''
         run: |
           node <<'NODE'
-          const { scripts = {} } = require('./package.json');
-          const { spawnSync } = require('node:child_process');
-          for (const name of ['test', 'build']) {
-            if (!scripts[name]) {
-              console.log(\`\${name.toUpperCase()}_RESULT=SKIPPED (no package script declared)\`);
-              continue;
-            }
-            const result = spawnSync('npm', ['run', name], { stdio: 'inherit', shell: false });
-            if (result.error) throw result.error;
-            if (result.status !== 0) process.exit(result.status || 1);
-            console.log(\`\${name.toUpperCase()}_RESULT=PASSED\`);
+          const scripts=require('./package.json').scripts||{};
+          const cp=require('node:child_process');
+          for (const name of ['test','build']) {
+            if (!scripts[name]) { console.log(name.toUpperCase()+'_RESULT=SKIPPED'); continue; }
+            const r=cp.spawnSync('npm',['run',name],{stdio:'inherit',shell:false});
+            if (r.error) throw r.error;
+            if (r.status!==0) process.exit(r.status||1);
+            console.log(name.toUpperCase()+'_RESULT=PASSED');
           }
           NODE
-
       - name: Local HTTP smoke test
         if: steps.claim.outputs.issue_number != ''
         run: |
           set -e
-          node server.js > /tmp/agent06-server.log 2>&1 &
-          server_pid=$!
-          trap 'kill "$server_pid" 2>/dev/null || true' EXIT
-          for attempt in $(seq 1 20); do
-            if curl --silent --show-error --fail http://127.0.0.1:3000/ -o /tmp/agent06-home.html; then break; fi
+          node server.js >/tmp/agent06-server.log 2>&1 &
+          pid=$!
+          trap 'kill "$pid" 2>/dev/null || true' EXIT
+          for i in $(seq 1 20); do
+            if curl --silent --fail http://127.0.0.1:3000/ -o /tmp/agent06.html; then break; fi
             sleep 1
           done
-          test -s /tmp/agent06-home.html
-          grep -q 'LSM\|Digital\|Kundela' /tmp/agent06-home.html
-          echo "HTTP_SMOKE_RESULT=PASSED (HTTP 200)"
-
-      - name: Publish execution result
+          test -s /tmp/agent06.html
+          grep -q 'LSM\|Digital\|Kundela' /tmp/agent06.html
+          echo HTTP_SMOKE_RESULT=PASSED
+      - name: Publish result
         if: always() && steps.claim.outputs.issue_number != ''
         env:
           GH_TOKEN: \${{ github.token }}
@@ -127,20 +110,9 @@ jobs:
           GH_SERVER_URL: \${{ github.server_url }}
         run: |
           node <<'NODE'
-          const [owner, repo] = process.env.GH_REPOSITORY.split('/');
-          const url = \`https://api.github.com/repos/\${owner}/\${repo}/issues/\${process.env.ISSUE_NUMBER}/comments\`;
-          const status = process.env.JOB_STATUS === 'success' ? 'COMPLETED' : 'BLOCKED';
-          const body = [
-            \`<!-- AGENT06_EXECUTOR:\${status} -->\`,
-            \`## AGENT-06 \${status}\`,
-            \`- Run: \${process.env.GH_RUN_ID}\`,
-            \`- Evidence: \${process.env.GH_SERVER_URL}/\${process.env.GH_REPOSITORY}/actions/runs/\${process.env.GH_RUN_ID}\`,
-            \`- Observed at: \${new Date().toISOString()}\`,
-            \`- Result: \${process.env.JOB_STATUS}\`,
-            '- Checks: node syntax; declared npm test/build scripts (or explicit SKIPPED); local HTTP smoke test.',
-            '- Permission: READ / REPORT ONLY. No source edits, PR, merge, deployment, secrets, database, production, infrastructure, or paid model/API action.'
-          ].join('\n');
-          fetch(url, { method: 'POST', headers: { Accept: 'application/vnd.github+json', Authorization: \`Bearer \${process.env.GH_TOKEN}\`, 'X-GitHub-Api-Version': '2022-11-28', 'Content-Type': 'application/json' }, body: JSON.stringify({ body }) })
-            .then(async r => { if (!r.ok) throw new Error(\`Report failed: \${r.status} \${await r.text()}\`); console.log(\`REPORTED=\${status}\`); })
-            .catch(e => { console.error(e); process.exit(1); });
+          const p=process.env.GH_REPOSITORY.split('/');
+          const url='https://api.github.com/repos/'+p[0]+'/'+p[1]+'/issues/'+process.env.ISSUE_NUMBER+'/comments';
+          const status=process.env.JOB_STATUS==='success'?'COMPLETED':'BLOCKED';
+          const body='<!-- AGENT06_EXECUTOR:'+status+' -->\n## AGENT-06 '+status+'\n- Run: '+process.env.GH_RUN_ID+'\n- Evidence: '+process.env.GH_SERVER_URL+'/'+process.env.GH_REPOSITORY+'/actions/runs/'+process.env.GH_RUN_ID+'\n- Observed at: '+new Date().toISOString()+'\n- Result: '+process.env.JOB_STATUS+'\n- Checks: syntax; declared test/build scripts or SKIPPED; local HTTP smoke test.\n- Permission: READ / REPORT ONLY. No source edits, PR, merge, deploy, secrets, DB, production, infrastructure, or paid model/API action.';
+          fetch(url,{method:'POST',headers:{Accept:'application/vnd.github+json',Authorization:'Bearer '+process.env.GH_TOKEN,'X-GitHub-Api-Version':'2022-11-28','Content-Type':'application/json'},body:JSON.stringify({body})}).then(async r=>{if(!r.ok)throw new Error('Report failed '+r.status+' '+await r.text());}).catch(e=>{console.error(e);process.exit(1);});
           NODE
