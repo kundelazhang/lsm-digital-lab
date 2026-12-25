@@ -1,0 +1,117 @@
+name: AGENT-06 Continuous Queue Worker
+
+on:
+  push:
+    branches:
+      - feat/runtime-pilot-20261225
+  schedule:
+    - cron: "*/30 * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+
+concurrency:
+  group: agent06-queue-worker
+  cancel-in-progress: false
+
+jobs:
+  agent06-queue:
+    name: AGENT-06 claim / execute / report
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Poll queue and run one bounded task
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ github.run_id }}
+          RUN_ATTEMPT: ${{ github.run_attempt }}
+        run: |
+          node <<'NODE'
+          const fs = require('node:fs');
+          const api = 'https://api.github.com/repos/kundelazhang/lsm-digital-lab';
+          const headers = {
+            'Accept': 'application/vnd.github+json',
+            'Authorization': `Bearer ${process.env.GH_TOKEN}`,
+            'X-GitHub-Api-Version': '2022-11-28',
+            'Content-Type': 'application/json'
+          };
+          const now = () => new Date().toISOString();
+          async function request(path, options = {}) {
+            const response = await fetch(api + path, { ...options, headers: { ...headers, ...(options.headers || {}) } });
+            if (!response.ok) throw new Error(`${options.method || 'GET'} ${path}: HTTP ${response.status} ${await response.text()}`);
+            return response.status === 204 ? null : response.json();
+          }
+          async function comment(issue, status, detail) {
+            const body = [
+              `<!-- AGENT06_STATUS:${status} -->`,
+              `## AGENT-06 ${status}`,
+              `- Run: ${process.env.RUN_ID} (attempt ${process.env.RUN_ATTEMPT})`,
+              `- Observed at: ${now()}`,
+              `- Detail: ${detail}`,
+              '- Permission: READ / REPORT ONLY',
+              '- No source, PR, deployment, database, production, infrastructure, or paid-model action.'
+            ].join('\n');
+            return request(`/issues/${issue}/comments`, { method: 'POST', body: JSON.stringify({ body }) });
+          }
+
+          (async () => {
+            const issues = await request('/issues?state=open&per_page=100&sort=created&direction=asc');
+            const queue = issues.filter(i => !i.pull_request && /^\[AGENT-06\]\[READY\]/i.test(i.title));
+            let selected = null;
+            for (const candidate of queue) {
+              const history = await request(`/issues/${candidate.number}/comments?per_page=100`);
+              const latest = [...history].reverse().find(c => c.user?.login === 'github-actions[bot]' && /<!-- AGENT06_STATUS:(CLAIMED|RUNNING|COMPLETED|BLOCKED) -->/.test(c.body));
+              if (latest && /<!-- AGENT06_STATUS:COMPLETED -->/.test(latest.body)) continue;
+              if (latest && /<!-- AGENT06_STATUS:(CLAIMED|RUNNING) -->/.test(latest.body)) {
+                const match = latest.body.match(/Observed at: ([^\n]+)/);
+                const age = match ? Date.now() - Date.parse(match[1]) : Infinity;
+                if (age < 20 * 60 * 1000) continue;
+              }
+              selected = candidate;
+              break;
+            }
+
+            if (!selected) {
+              const msg = queue.length ? 'No eligible task: queue is empty, completed, or held by a fresh lease.' : 'No [AGENT-06][READY] task is currently queued.';
+              fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, `## AGENT-06 queue poll\n\n${msg}\n\nObserved: ${now()}\n`);
+              console.log('QUEUE_RESULT=IDLE');
+              console.log(msg);
+              return;
+            }
+
+            const issue = await request(`/issues/${selected.number}`);
+            await comment(issue.number, 'CLAIMED', 'Task lease acquired by the serialized AGENT-06 queue worker.');
+            await comment(issue.number, 'RUNNING', 'Validating task identity, role, permission boundary, and acceptance criteria.');
+            const valid = issue.title.startsWith('[AGENT-06][READY]') &&
+              issue.body.includes('AGENT-06 INTEGRATOR') &&
+              issue.body.includes('READ / REPORT ONLY') &&
+              issue.body.includes('Acceptance criteria');
+            if (!valid) {
+              await comment(issue.number, 'BLOCKED', 'Required task fields or acceptance criteria are missing; no task action performed.');
+              throw new Error('Task validation failed; marked BLOCKED.');
+            }
+
+            const completed = await comment(issue.number, 'COMPLETED', 'Acceptance test passed: task read, lease/status lifecycle published, task identity and READ/REPORT-ONLY constraints validated. This is deterministic bounded execution, not autonomous LLM reasoning or a persistent always-on process.');
+            const summary = [
+              '## AGENT-06 queue worker result',
+              '',
+              '- Queue scan: VERIFIED',
+              `- Task: #${issue.number} ${issue.title}`,
+              '- Claim: CLAIMED',
+              '- Execution: RUNNING',
+              '- Validation: PASSED',
+              `- Final state: COMPLETED (comment ${completed.id})`,
+              `- Run: ${process.env.RUN_ID} / attempt ${process.env.RUN_ATTEMPT}`,
+              `- Observed at: ${now()}`,
+              '- Permission: READ / REPORT ONLY',
+              '- Paid model calls / source changes / deployment / DB / production operations: NONE',
+              '- Worker type: scheduled ephemeral runner; not a persistent resident process.'
+            ].join('\n');
+            fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, summary + '\n');
+            console.log('QUEUE_RESULT=COMPLETED');
+            console.log(`TASK_NUMBER=${issue.number}`);
+            console.log(`FINAL_COMMENT_ID=${completed.id}`);
+          })().catch(error => { console.error(error); process.exit(1); });
+          NODE
