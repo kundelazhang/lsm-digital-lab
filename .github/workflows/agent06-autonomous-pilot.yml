@@ -19,7 +19,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 8
     steps:
-      - name: Claim, validate, implement, test, commit, and open one PR
+      - name: Claim, validate, implement, test, commit, and hand off one task
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPOSITORY: ${{ github.repository }}
@@ -129,7 +129,7 @@ jobs:
 
             await publish(issue.number, 'CLAIMED', [
               '- Claim: acquired by serialized single-task pilot.',
-              '- Permission profile: exact-path documentation write, validation, commit, and PR only.'
+              '- Permission profile: exact-path documentation write, validation, and commit; PR creation is a separate authorized handoff.'
             ]);
             await publish(issue.number, 'RUNNING', [
               '- Validation: task identity, repository, role, permission, and exact target path passed.'
@@ -178,7 +178,7 @@ jobs:
             fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, [
               '## AGENT-06 Autonomous Pilot',
               '',
-              '- QUEUE_RESULT=CLAIMED_AND_EXECUTED',
+              '- QUEUE_RESULT=HANDOFF_REQUIRED',
               `- Task: #${issue.number}`,
               `- Branch: ${branch}`,
               `- File: ${targetPath}`,
@@ -188,7 +188,7 @@ jobs:
               '- PR handoff: pending via the separately authorized GitHub integration.',
               '- Merge/deploy/database/secrets/paid resources/permission changes: NONE'
             ].join('\n') + '\n');
-            console.log('QUEUE_RESULT=CLAIMED_AND_EXECUTED');
+            console.log('QUEUE_RESULT=HANDOFF_REQUIRED');
             console.log('TASK_NUMBER=' + issue.number);
             console.log('BRANCH=' + branch);
             console.log('COMMIT_SHA=' + commitSha);
