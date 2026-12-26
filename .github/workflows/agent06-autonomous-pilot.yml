@@ -1,0 +1,219 @@
+name: AGENT-06 Autonomous Engineering Pilot
+
+on:
+  push:
+    branches:
+      - pilot/agent06-autonomous-executor-v1
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  issues: write
+  pull-requests: write
+
+concurrency:
+  group: agent06-autonomous-engineering-pilot
+  cancel-in-progress: false
+
+jobs:
+  execute-one-task:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - name: Claim, validate, implement, test, commit, and open one PR
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPOSITORY: ${{ github.repository }}
+          GH_RUN_ID: ${{ github.run_id }}
+          GH_RUN_ATTEMPT: ${{ github.run_attempt }}
+          GH_SERVER_URL: ${{ github.server_url }}
+          GITHUB_STEP_SUMMARY: ${{ github.step_summary }}
+        run: |
+          node <<'NODE'
+          const fs = require('node:fs');
+
+          const [owner, repo] = process.env.GH_REPOSITORY.split('/');
+          const apiBase = `https://api.github.com/repos/${owner}/${repo}`;
+          const headers = {
+            Accept: 'application/vnd.github+json',
+            Authorization: `Bearer ${process.env.GH_TOKEN}`,
+            'X-GitHub-Api-Version': '2022-11-28',
+            'Content-Type': 'application/json'
+          };
+          const now = () => new Date().toISOString();
+          const taskPrefix = /^\[AGENT-06\]\[EXECUTE\]\[READY\]/;
+          const targetPath = 'docs/agent-pilot/README.md';
+          const requiredHeadings = [
+            '# AGENT-06 Autonomous Execution Pilot',
+            '## Scope',
+            '## Execution lifecycle',
+            '## Guardrails',
+            '## Acceptance evidence'
+          ];
+
+          async function api(path, method = 'GET', payload) {
+            const response = await fetch(apiBase + path, {
+              method,
+              headers,
+              ...(payload === undefined ? {} : { body: JSON.stringify(payload) })
+            });
+            const raw = await response.text();
+            if (!response.ok) throw new Error(`${method} ${path}: HTTP ${response.status} ${raw}`);
+            return raw ? JSON.parse(raw) : null;
+          }
+
+          async function publish(issueNumber, status, lines) {
+            const body = [
+              `<!-- AGENT06_AUTONOMOUS:${status} -->`,
+              `## AGENT-06 ${status}`,
+              `- Task: NX-AUTO-PILOT-001 / Issue #${issueNumber}`,
+              `- Run: ${process.env.GH_RUN_ID} (attempt ${process.env.GH_RUN_ATTEMPT})`,
+              `- Observed: ${now()}`,
+              ...lines,
+              '- Guardrails: no merge, deploy, database, secrets, paid resources, or permission changes.'
+            ].join('\n');
+            return api(`/issues/${issueNumber}/comments`, 'POST', { body });
+          }
+
+          let selected = null;
+          (async () => {
+            const issues = await api('/issues?state=open&per_page=100&sort=created&direction=asc');
+            const queue = issues.filter(issue => !issue.pull_request && taskPrefix.test(issue.title || ''));
+            for (const candidate of queue) {
+              const comments = await api(`/issues/${candidate.number}/comments?per_page=100`);
+              const latest = [...comments].reverse().find(comment =>
+                comment.user?.login === 'github-actions[bot]' &&
+                /<!-- AGENT06_AUTONOMOUS:(CLAIMED|RUNNING|COMPLETED|BLOCKED) -->/.test(comment.body || '')
+              );
+              if (latest && /<!-- AGENT06_AUTONOMOUS:COMPLETED -->/.test(latest.body)) continue;
+              if (latest && /<!-- AGENT06_AUTONOMOUS:(CLAIMED|RUNNING) -->/.test(latest.body)) {
+                const match = latest.body.match(/Observed: ([^\n]+)/);
+                const age = match ? Date.now() - Date.parse(match[1]) : Infinity;
+                if (age < 30 * 60 * 1000) continue;
+              }
+              selected = candidate;
+              break;
+            }
+
+            if (!selected) {
+              const message = 'No eligible task found; queue is empty, completed, or held by a fresh lease.';
+              fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, `## AGENT-06 Pilot\n\nQUEUE_RESULT=IDLE\n\n${message}\n`);
+              console.log('QUEUE_RESULT=IDLE');
+              return;
+            }
+
+            const issue = await api(`/issues/${selected.number}`);
+            const body = issue.body || '';
+            const checks = [
+              issue.title === '[AGENT-06][EXECUTE][READY] NX-AUTO-PILOT-001 documentation-only end-to-end pilot',
+              body.includes('Task ID: NX-AUTO-PILOT-001'),
+              body.includes('Executor profile: DOCS_ADD_V1'),
+              body.includes('Required role: AGENT-06 INTEGRATOR'),
+              body.includes('Permission: ISOLATED BRANCH WRITE / TEST / COMMIT / PULL REQUEST'),
+              body.includes('Target repository: kundelazhang/lsm-digital-lab'),
+              body.includes(`Target path: ${targetPath}`),
+              body.includes('No merge, deploy, database, schema, RLS, GRANT, secrets, external APIs, paid resources, permission changes')
+            ];
+            if (!checks.every(Boolean)) throw new Error('Task contract validation failed; no write was attempted.');
+
+            await publish(issue.number, 'CLAIMED', [
+              '- Claim: acquired by serialized single-task pilot.',
+              '- Permission profile: exact-path documentation write, validation, commit, and PR only.'
+            ]);
+            await publish(issue.number, 'RUNNING', [
+              '- Validation: task identity, repository, role, permission, and exact target path passed.'
+            ]);
+
+            const match = body.match(/<!-- TASK_CONTENT_BEGIN -->\r?\n([\s\S]*?)\r?\n<!-- TASK_CONTENT_END -->/);
+            if (!match) throw new Error('Task payload markers missing.');
+            const content = match[1] + '\n';
+            if (Buffer.byteLength(content, 'utf8') > 6000) throw new Error('Task payload exceeds 6 KB.');
+            if (!requiredHeadings.every(heading => content.includes(heading))) throw new Error('Required document headings missing.');
+            if (/\b(?:sk-[A-Za-z0-9_-]{12,}|gh[pousr]_[A-Za-z0-9]{20,}|AKIA[0-9A-Z]{16})\b/.test(content)) {
+              throw new Error('Potential credential-like value rejected.');
+            }
+
+            const mainCommit = await api('/commits/main');
+            const branch = `agent06/task-${issue.number}-${process.env.GH_RUN_ID}`;
+            await api('/git/refs', 'POST', {
+              ref: `refs/heads/${branch}`,
+              sha: mainCommit.sha
+            });
+
+            const encoded = Buffer.from(content, 'utf8').toString('base64');
+            const writeResult = await api(`/contents/${targetPath}`, 'PUT', {
+              message: `docs(agent06): execute NX-AUTO-PILOT-001`,
+              content: encoded,
+              branch
+            });
+            const commitSha = writeResult.commit.sha;
+
+            const readBack = await api(`/contents/${targetPath}?ref=${encodeURIComponent(branch)}`);
+            const actual = Buffer.from(readBack.content, 'base64').toString('utf8');
+            if (actual !== content) throw new Error('Read-back verification failed: file content differs from task payload.');
+            if (readBack.path !== targetPath) throw new Error('Read-back verification failed: unexpected file path.');
+
+            const pr = await api('/pulls', 'POST', {
+              title: '[AGENT-06] NX-AUTO-PILOT-001 autonomous execution evidence',
+              head: branch,
+              base: 'main',
+              draft: true,
+              body: [
+                '## Automated pilot result',
+                '',
+                'This draft PR was created by the bounded AGENT-06 pilot from task Issue #' + issue.number + '.',
+                '',
+                '- Task: NX-AUTO-PILOT-001',
+                '- Changed path: `' + targetPath + '` (exact allowlist)',
+                '- Validation: required headings and size limit passed',
+                '- Read-back: byte-for-byte verification passed',
+                '- Commit: `' + commitSha + '`',
+                '- Run: ' + process.env.GH_SERVER_URL + '/' + process.env.GH_REPOSITORY + '/actions/runs/' + process.env.GH_RUN_ID,
+                '',
+                'No merge, deployment, database, secrets, paid resources, or permission changes were performed. Human review is required.'
+              ].join('\n')
+            });
+
+            await publish(issue.number, 'COMPLETED', [
+              '- Branch: `' + branch + '`',
+              '- Changed path: `' + targetPath + '` (exact allowlist only)',
+              '- Tests: task contract, content size, required headings, credential-pattern rejection, and byte-for-byte GitHub read-back all PASSED.',
+              '- Commit SHA: `' + commitSha + '`',
+              '- Draft PR: ' + pr.html_url,
+              '- Workflow run: ' + process.env.GH_SERVER_URL + '/' + process.env.GH_REPOSITORY + '/actions/runs/' + process.env.GH_RUN_ID
+            ]);
+
+            fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, [
+              '## AGENT-06 Autonomous Pilot',
+              '',
+              '- QUEUE_RESULT=CLAIMED_AND_EXECUTED',
+              `- Task: #${issue.number}`,
+              `- Branch: ${branch}`,
+              `- File: ${targetPath}`,
+              '- Validation: PASSED',
+              '- Read-back: PASSED',
+              `- Commit: ${commitSha}`,
+              `- Draft PR: ${pr.html_url}`,
+              '- Merge/deploy/database/secrets/paid resources/permission changes: NONE'
+            ].join('\n') + '\n');
+            console.log('QUEUE_RESULT=CLAIMED_AND_EXECUTED');
+            console.log('TASK_NUMBER=' + issue.number);
+            console.log('BRANCH=' + branch);
+            console.log('COMMIT_SHA=' + commitSha);
+            console.log('PULL_REQUEST=' + pr.html_url);
+          })().catch(async error => {
+            console.error(error);
+            if (selected) {
+              try {
+                await publish(selected.number, 'BLOCKED', [
+                  '- Error: `' + String(error.message || error).replace(/[`\r\n]/g, ' ').slice(0, 500) + '`',
+                  '- No merge or deployment was attempted.'
+                ]);
+              } catch (reportError) {
+                console.error('Could not publish BLOCKED report:', reportError);
+              }
+            }
+            fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, `## AGENT-06 Pilot\n\nRESULT=BLOCKED\n\n${String(error.stack || error)}\n`);
+            process.exitCode = 1;
+          });
+          NODE
