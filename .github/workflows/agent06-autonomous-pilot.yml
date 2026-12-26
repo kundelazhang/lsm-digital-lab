@@ -9,7 +9,6 @@ on:
 permissions:
   contents: write
   issues: write
-  pull-requests: write
 
 concurrency:
   group: agent06-autonomous-engineering-pilot
@@ -95,9 +94,9 @@ jobs:
               const comments = await api(`/issues/${candidate.number}/comments?per_page=100`);
               const latest = [...comments].reverse().find(comment =>
                 comment.user?.login === 'github-actions[bot]' &&
-                /<!-- AGENT06_AUTONOMOUS:(CLAIMED|RUNNING|COMPLETED|BLOCKED) -->/.test(comment.body || '')
+                /<!-- AGENT06_AUTONOMOUS:(CLAIMED|RUNNING|HANDOFF_REQUIRED|COMPLETED|BLOCKED) -->/.test(comment.body || '')
               );
-              if (latest && /<!-- AGENT06_AUTONOMOUS:COMPLETED -->/.test(latest.body)) continue;
+              if (latest && /<!-- AGENT06_AUTONOMOUS:(HANDOFF_REQUIRED|COMPLETED) -->/.test(latest.body)) continue;
               if (latest && /<!-- AGENT06_AUTONOMOUS:(CLAIMED|RUNNING) -->/.test(latest.body)) {
                 const match = latest.body.match(/Observed: ([^\n]+)/);
                 const age = match ? Date.now() - Date.parse(match[1]) : Infinity;
@@ -167,33 +166,12 @@ jobs:
             if (actual !== content) throw new Error('Read-back verification failed: file content differs from task payload.');
             if (readBack.path !== targetPath) throw new Error('Read-back verification failed: unexpected file path.');
 
-            const pr = await api('/pulls', 'POST', {
-              title: '[AGENT-06] NX-AUTO-PILOT-001 autonomous execution evidence',
-              head: branch,
-              base: 'main',
-              draft: true,
-              body: [
-                '## Automated pilot result',
-                '',
-                'This draft PR was created by the bounded AGENT-06 pilot from task Issue #' + issue.number + '.',
-                '',
-                '- Task: NX-AUTO-PILOT-001',
-                '- Changed path: `' + targetPath + '` (exact allowlist)',
-                '- Validation: required headings and size limit passed',
-                '- Read-back: byte-for-byte verification passed',
-                '- Commit: `' + commitSha + '`',
-                '- Run: ' + process.env.GH_SERVER_URL + '/' + process.env.GH_REPOSITORY + '/actions/runs/' + process.env.GH_RUN_ID,
-                '',
-                'No merge, deployment, database, secrets, paid resources, or permission changes were performed. Human review is required.'
-              ].join('\n')
-            });
-
-            await publish(issue.number, 'COMPLETED', [
+            await publish(issue.number, 'HANDOFF_REQUIRED', [
               '- Branch: `' + branch + '`',
               '- Changed path: `' + targetPath + '` (exact allowlist only)',
               '- Tests: task contract, content size, required headings, credential-pattern rejection, and byte-for-byte GitHub read-back all PASSED.',
               '- Commit SHA: `' + commitSha + '`',
-              '- Draft PR: ' + pr.html_url,
+              '- PR handoff: required separately; repository policy blocks Actions-originated PR creation (HTTP 403).',
               '- Workflow run: ' + process.env.GH_SERVER_URL + '/' + process.env.GH_REPOSITORY + '/actions/runs/' + process.env.GH_RUN_ID
             ]);
 
@@ -207,14 +185,14 @@ jobs:
               '- Validation: PASSED',
               '- Read-back: PASSED',
               `- Commit: ${commitSha}`,
-              `- Draft PR: ${pr.html_url}`,
+              '- PR handoff: pending via the separately authorized GitHub integration.',
               '- Merge/deploy/database/secrets/paid resources/permission changes: NONE'
             ].join('\n') + '\n');
             console.log('QUEUE_RESULT=CLAIMED_AND_EXECUTED');
             console.log('TASK_NUMBER=' + issue.number);
             console.log('BRANCH=' + branch);
             console.log('COMMIT_SHA=' + commitSha);
-            console.log('PULL_REQUEST=' + pr.html_url);
+            console.log('PR_HANDOFF=REQUIRED');
           })().catch(async error => {
             console.error(error);
             if (selected) {
