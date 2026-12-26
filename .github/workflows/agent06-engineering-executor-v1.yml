@@ -14,14 +14,14 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     outputs:
-      issue_number: \${{ steps.claim.outputs.issue_number }}
+      issue_number: ${{ steps.claim.outputs.issue_number }}
     steps:
       - name: Claim fixed read-only task
         id: claim
         env:
-          GH_TOKEN: \${{ github.token }}
-          GH_REPOSITORY: \${{ github.repository }}
-          GH_RUN_ID: \${{ github.run_id }}
+          GH_TOKEN: ${{ github.token }}
+          GH_REPOSITORY: ${{ github.repository }}
+          GH_RUN_ID: ${{ github.run_id }}
         run: |
           node <<'NODE'
           const fs = require('node:fs');
@@ -102,12 +102,12 @@ jobs:
       - name: Publish result
         if: always() && steps.claim.outputs.issue_number != ''
         env:
-          GH_TOKEN: \${{ github.token }}
-          GH_REPOSITORY: \${{ github.repository }}
-          ISSUE_NUMBER: \${{ steps.claim.outputs.issue_number }}
-          JOB_STATUS: \${{ job.status }}
-          GH_RUN_ID: \${{ github.run_id }}
-          GH_SERVER_URL: \${{ github.server_url }}
+          GH_TOKEN: ${{ github.token }}
+          GH_REPOSITORY: ${{ github.repository }}
+          ISSUE_NUMBER: ${{ steps.claim.outputs.issue_number }}
+          JOB_STATUS: ${{ job.status }}
+          GH_RUN_ID: ${{ github.run_id }}
+          GH_SERVER_URL: ${{ github.server_url }}
         run: |
           node <<'NODE'
           const p=process.env.GH_REPOSITORY.split('/');
