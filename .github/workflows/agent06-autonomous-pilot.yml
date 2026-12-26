@@ -27,7 +27,6 @@ jobs:
           GH_RUN_ID: ${{ github.run_id }}
           GH_RUN_ATTEMPT: ${{ github.run_attempt }}
           GH_SERVER_URL: ${{ github.server_url }}
-          GITHUB_STEP_SUMMARY: ${{ github.step_summary }}
         run: |
           node <<'NODE'
           const fs = require('node:fs');
@@ -112,7 +111,7 @@ jobs:
               body.includes('Permission: ISOLATED BRANCH WRITE / TEST / COMMIT / PULL REQUEST'),
               body.includes('Target repository: kundelazhang/lsm-digital-lab'),
               body.includes(`Target path: ${targetPath}`),
-              body.includes('No merge, deploy, database, schema, RLS, GRANT, secrets, external APIs, paid resources, permission changes')
+              body.toLowerCase().includes('no merge, deploy, database, schema, rls, grant, secrets, external apis, paid resources, permission changes')
             ];
             if (!checks.every(Boolean)) throw new Error('Task contract validation failed; no write was attempted.');
 
