@@ -61,6 +61,19 @@ jobs:
             return raw ? JSON.parse(raw) : null;
           }
 
+          async function assertTargetDoesNotExist(branch) {
+            const response = await fetch(
+              apiBase + `/contents/${targetPath}?ref=${encodeURIComponent(branch)}`,
+              { headers }
+            );
+            if (response.status === 404) return;
+            if (response.ok) {
+              throw new Error(`Target path already exists on ${branch}; refusing to overwrite.`);
+            }
+            const raw = await response.text();
+            throw new Error(`Could not verify target path before write: HTTP ${response.status} ${raw}`);
+          }
+
           async function publish(issueNumber, status, lines) {
             const body = [
               `<!-- AGENT06_AUTONOMOUS:${status} -->`,
@@ -138,6 +151,8 @@ jobs:
               ref: `refs/heads/${branch}`,
               sha: mainCommit.sha
             });
+
+            await assertTargetDoesNotExist(branch);
 
             const encoded = Buffer.from(content, 'utf8').toString('base64');
             const writeResult = await api(`/contents/${targetPath}`, 'PUT', {
