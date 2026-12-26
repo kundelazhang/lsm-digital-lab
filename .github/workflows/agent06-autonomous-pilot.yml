@@ -60,9 +60,9 @@ jobs:
             return raw ? JSON.parse(raw) : null;
           }
 
-          async function assertTargetDoesNotExist(branch, fetchImpl = fetch) {
+          async function assertTargetDoesNotExist(branch, path = targetPath, fetchImpl = fetch) {
             const response = await fetchImpl(
-              apiBase + `/contents/${targetPath}?ref=${encodeURIComponent(branch)}`,
+              apiBase + `/contents/${path}?ref=${encodeURIComponent(branch)}`,
               { headers }
             );
             if (response.status === 404) return;
@@ -92,6 +92,23 @@ jobs:
             console.log('TARGET_EXISTENCE_GUARD_TEST=PASSED (404 allowed; 200/401/403/500 blocked)');
           }
 
+          async function testTargetExistenceGuardLive() {
+            const existingBranch = 'agent06/task-8-51909165011';
+            let existingWasBlocked = false;
+            try {
+              await assertTargetDoesNotExist(existingBranch, targetPath);
+            } catch (error) {
+              existingWasBlocked = /Target path already exists/.test(error.message);
+              if (!existingWasBlocked) throw error;
+            }
+            if (!existingWasBlocked) throw new Error('Live GitHub API guard test failed: existing target was not blocked.');
+            await assertTargetDoesNotExist(
+              existingBranch,
+              'docs/agent-pilot/__nexus_guard_probe_absent__.md'
+            );
+            console.log('TARGET_EXISTENCE_GUARD_LIVE_TEST=PASSED (existing path blocked; absent path accepted via GitHub Contents API)');
+          }
+
           async function publish(issueNumber, status, lines) {
             const body = [
               `<!-- AGENT06_AUTONOMOUS:${status} -->`,
@@ -108,6 +125,7 @@ jobs:
           let selected = null;
           (async () => {
             await testTargetExistenceGuard();
+            await testTargetExistenceGuardLive();
             const issues = await api('/issues?state=open&per_page=100&sort=created&direction=asc');
             const queue = issues.filter(issue => !issue.pull_request && taskPrefix.test(issue.title || ''));
             for (const candidate of queue) {
