@@ -60,8 +60,8 @@ jobs:
             return raw ? JSON.parse(raw) : null;
           }
 
-          async function assertTargetDoesNotExist(branch) {
-            const response = await fetch(
+          async function assertTargetDoesNotExist(branch, fetchImpl = fetch) {
+            const response = await fetchImpl(
               apiBase + `/contents/${targetPath}?ref=${encodeURIComponent(branch)}`,
               { headers }
             );
@@ -71,6 +71,25 @@ jobs:
             }
             const raw = await response.text();
             throw new Error(`Could not verify target path before write: HTTP ${response.status} ${raw}`);
+          }
+
+          async function testTargetExistenceGuard() {
+            const mockResponse = (status, body = '') => ({
+              status,
+              ok: status >= 200 && status < 300,
+              text: async () => body
+            });
+            await assertTargetDoesNotExist('guard-test-branch', async () => mockResponse(404));
+            for (const status of [200, 401, 403, 500]) {
+              let rejected = false;
+              try {
+                await assertTargetDoesNotExist('guard-test-branch', async () => mockResponse(status, 'mock response'));
+              } catch (error) {
+                rejected = /Target path already exists|Could not verify target path/.test(error.message);
+              }
+              if (!rejected) throw new Error(`Fail-closed target guard self-test failed for HTTP ${status}.`);
+            }
+            console.log('TARGET_EXISTENCE_GUARD_TEST=PASSED (404 allowed; 200/401/403/500 blocked)');
           }
 
           async function publish(issueNumber, status, lines) {
@@ -88,6 +107,7 @@ jobs:
 
           let selected = null;
           (async () => {
+            await testTargetExistenceGuard();
             const issues = await api('/issues?state=open&per_page=100&sort=created&direction=asc');
             const queue = issues.filter(issue => !issue.pull_request && taskPrefix.test(issue.title || ''));
             for (const candidate of queue) {
