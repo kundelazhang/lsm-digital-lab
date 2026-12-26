@@ -1,9 +1,7 @@
 name: AGENT-06 Autonomous Engineering Pilot
 
 on:
-  push:
-    branches:
-      - pilot/agent06-autonomous-executor-v1
+  # Manual dispatch only. Never execute code merely because the pilot branch was pushed.
   workflow_dispatch:
 
 permissions:
@@ -16,6 +14,9 @@ concurrency:
 
 jobs:
   execute-one-task:
+    # The workflow must be dispatched from the reviewed default branch.
+    # Dispatches against feature/pilot refs are intentionally inert.
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 8
     steps:
@@ -134,7 +135,8 @@ jobs:
                 comment.user?.login === 'github-actions[bot]' &&
                 /<!-- AGENT06_AUTONOMOUS:(CLAIMED|RUNNING|HANDOFF_REQUIRED|COMPLETED|BLOCKED) -->/.test(comment.body || '')
               );
-              if (latest && /<!-- AGENT06_AUTONOMOUS:(HANDOFF_REQUIRED|COMPLETED) -->/.test(latest.body)) continue;
+              // BLOCKED is terminal too: retries require a newly reviewed READY issue.
+              if (latest && /<!-- AGENT06_AUTONOMOUS:(HANDOFF_REQUIRED|COMPLETED|BLOCKED) -->/.test(latest.body)) continue;
               if (latest && /<!-- AGENT06_AUTONOMOUS:(CLAIMED|RUNNING) -->/.test(latest.body)) {
                 const match = latest.body.match(/Observed: ([^\n]+)/);
                 const age = match ? Date.now() - Date.parse(match[1]) : Infinity;
