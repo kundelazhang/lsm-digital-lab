@@ -16,7 +16,9 @@ jobs:
   execute-one-task:
     # The workflow must be dispatched from the reviewed default branch.
     # Dispatches against feature/pilot refs are intentionally inert.
-    if: github.ref == 'refs/heads/main'
+    if: github.ref == 'refs/heads/main' && github.actor == 'kundelazhang'
+    environment:
+      name: agent06-production
     runs-on: ubuntu-latest
     timeout-minutes: 8
     steps:
@@ -27,6 +29,9 @@ jobs:
           GH_RUN_ID: ${{ github.run_id }}
           GH_RUN_ATTEMPT: ${{ github.run_attempt }}
           GH_SERVER_URL: ${{ github.server_url }}
+          GH_ACTOR: ${{ github.actor }}
+          GH_WORKFLOW_REF: ${{ github.workflow_ref }}
+          GH_HEAD_SHA: ${{ github.sha }}
         run: |
           node <<'NODE'
           const fs = require('node:fs');
@@ -116,7 +121,10 @@ jobs:
               `## AGENT-06 ${status}`,
               `- Task: NX-AUTO-PILOT-001 / Issue #${issueNumber}`,
               `- Run: ${process.env.GH_RUN_ID} (attempt ${process.env.GH_RUN_ATTEMPT})`,
-              `- Observed: ${now()}`,
+              `- Authorization: ${process.env.GH_RUN_ID}:${issueNumber}:owner-dispatch; actor=${process.env.GH_ACTOR}; workflow_ref=${process.env.GH_WORKFLOW_REF}; head_sha=${process.env.GH_HEAD_SHA}`,
+              `- Claim record: ${process.env.GH_RUN_ID}:${issueNumber}:claim`,
+              ...(status === 'HANDOFF_REQUIRED' ? [`- Handoff record: ${process.env.GH_RUN_ID}:${issueNumber}:handoff`] : []),
+              `- Observed: ${now()}`, 
               ...lines,
               '- Guardrails: no merge, deploy, database, secrets, paid resources, or permission changes.'
             ].join('\n');
@@ -128,7 +136,7 @@ jobs:
             await testTargetExistenceGuard();
             await testTargetExistenceGuardLive();
             const issues = await api('/issues?state=open&per_page=100&sort=created&direction=asc');
-            const queue = issues.filter(issue => !issue.pull_request && taskPrefix.test(issue.title || ''));
+            const queue = issues.filter(issue => !issue.pull_request && issue.user?.login === 'kundelazhang' && (issue.body || '').includes('Owner authorization: APPROVED') && taskPrefix.test(issue.title || ''));
             for (const candidate of queue) {
               const comments = await api(`/issues/${candidate.number}/comments?per_page=100`);
               const latest = [...comments].reverse().find(comment =>
@@ -156,6 +164,8 @@ jobs:
             const issue = await api(`/issues/${selected.number}`);
             const body = issue.body || '';
             const checks = [
+              issue.user?.login === 'kundelazhang',
+              body.includes('Owner authorization: APPROVED'),
               issue.title === '[AGENT-06][EXECUTE][READY] NX-AUTO-PILOT-001 documentation-only end-to-end pilot',
               body.includes('Task ID: NX-AUTO-PILOT-001'),
               body.includes('Executor profile: DOCS_ADD_V1'),
