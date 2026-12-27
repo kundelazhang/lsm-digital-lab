@@ -1,2 +1,3 @@
 # Require the repository Owner to review changes to the autonomous executor workflow.
-/.github/workflows/agent06-autonomous-pilot.yml @kundelazhang
+/.github/workflows/agent06-autonomous-pilot.yml @kundelazhang @zhangkun025
+/.github/CODEOWNERS @kundelazhang @zhangkun025
