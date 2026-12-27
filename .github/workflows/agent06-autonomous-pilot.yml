@@ -35,6 +35,9 @@ jobs:
         run: |
           node <<'NODE'
           const fs = require('node:fs');
+          const crypto = require('node:crypto');
+          const stepSummaryPath = stepSummaryPath;
+          if (!stepSummaryPath) throw new Error('GITHUB_STEP_SUMMARY runner-provided path is missing; refusing to continue.');
 
           const [owner, repo] = process.env.GH_REPOSITORY.split('/');
           const apiBase = `https://api.github.com/repos/${owner}/${repo}`;
@@ -99,20 +102,59 @@ jobs:
           }
 
           async function testTargetExistenceGuardLive() {
-            const existingBranch = 'agent06/task-8-51909165011';
+            // Use stable repository-main fixtures, never a disposable historical task branch.
             let existingWasBlocked = false;
             try {
-              await assertTargetDoesNotExist(existingBranch, targetPath);
+              await assertTargetDoesNotExist('main', 'README.md');
             } catch (error) {
               existingWasBlocked = /Target path already exists/.test(error.message);
               if (!existingWasBlocked) throw error;
             }
-            if (!existingWasBlocked) throw new Error('Live GitHub API guard test failed: existing target was not blocked.');
-            await assertTargetDoesNotExist(
-              existingBranch,
-              'docs/agent-pilot/__nexus_guard_probe_absent__.md'
-            );
-            console.log('TARGET_EXISTENCE_GUARD_LIVE_TEST=PASSED (existing path blocked; absent path accepted via GitHub Contents API)');
+            if (!existingWasBlocked) throw new Error('Live GitHub API guard test failed: stable existing README.md was not blocked.');
+            await assertTargetDoesNotExist('main', 'docs/agent-pilot/__nexus_guard_probe_absent__.md');
+            console.log('TARGET_EXISTENCE_GUARD_LIVE_TEST=PASSED (main README.md blocked; synthetic absent path accepted)');
+          }
+
+          const approvalMarker = /<!-- NEXUS_OWNER_AUTH: APPROVED NX-AUTO-PILOT-001 BODY_SHA256=([a-f0-9]{64}) -->/;
+          const revocationMarker = '<!-- NEXUS_OWNER_AUTH: REVOKED NX-AUTO-PILOT-001 -->';
+          const sha256 = value => crypto.createHash('sha256').update(value, 'utf8').digest('hex');
+
+          async function listAllComments(issueNumber) {
+            const all = [];
+            for (let page = 1; page <= 10; page++) {
+              const batch = await api(`/issues/${issueNumber}/comments?per_page=100&page=${page}`);
+              if (!Array.isArray(batch)) throw new Error('Authorization comment API returned a non-list response.');
+              all.push(...batch);
+              if (batch.length < 100) return all;
+            }
+            throw new Error('Authorization comment pagination exceeded 1,000 entries; refusing to assume complete history.');
+          }
+
+          function latestOwnerAuthorization(comments) {
+            const events = comments.filter(comment => {
+              if (comment.user?.login !== 'kundelazhang') return false;
+              const body = comment.body || '';
+              return approvalMarker.test(body) || body.includes(revocationMarker);
+            }).sort((a, b) => {
+              const byTime = Date.parse(a.created_at) - Date.parse(b.created_at);
+              return byTime || Number(a.id) - Number(b.id);
+            });
+            return events.length ? events[events.length - 1] : null;
+          }
+
+          async function assertAuthorizationCurrent(issueNumber, expectedBodyHash, expectedCommentId) {
+            const currentIssue = await api(`/issues/${issueNumber}`);
+            const currentBodyHash = sha256(currentIssue.body || '');
+            if (currentBodyHash !== expectedBodyHash) {
+              throw new Error('Owner authorization expired: task issue body changed after approval.');
+            }
+            const comments = await listAllComments(issueNumber);
+            const latest = latestOwnerAuthorization(comments);
+            const match = latest && (latest.body || '').match(approvalMarker);
+            if (!latest || latest.id !== expectedCommentId || !match || match[1] !== currentBodyHash) {
+              throw new Error('Owner authorization is missing, revoked, superseded, or bound to a different task body.');
+            }
+            return latest;
           }
 
           async function publish(issueNumber, status, lines) {
@@ -121,7 +163,7 @@ jobs:
               `## AGENT-06 ${status}`,
               `- Task: NX-AUTO-PILOT-001 / Issue #${issueNumber}`,
               `- Run: ${process.env.GH_RUN_ID} (attempt ${process.env.GH_RUN_ATTEMPT})`,
-              `- Authorization: ${process.env.GH_RUN_ID}:${issueNumber}:owner-dispatch; actor=${process.env.GH_ACTOR}; workflow_ref=${process.env.GH_WORKFLOW_REF}; head_sha=${process.env.GH_HEAD_SHA}; owner_comment_id=${selectedAuthorizationComment?.id || 'unavailable'}`, 
+              `- Authorization: ${process.env.GH_RUN_ID}:${issueNumber}:owner-dispatch; actor=${process.env.GH_ACTOR}; workflow_ref=${process.env.GH_WORKFLOW_REF}; head_sha=${process.env.GH_HEAD_SHA}; owner_comment_id=${selectedAuthorizationComment?.id || 'unavailable'}; owner_comment_created_at=${selectedAuthorizationComment?.created_at || 'unavailable'}; task_body_sha256=${selectedAuthorizationBodyHash || 'unavailable'}`, 
               `- Claim record: ${process.env.GH_RUN_ID}:${issueNumber}:claim`,
               ...(status === 'HANDOFF_REQUIRED' ? [`- Handoff record: ${process.env.GH_RUN_ID}:${issueNumber}:handoff`] : []),
               `- Observed: ${now()}`, 
@@ -132,19 +174,22 @@ jobs:
           }
 
           let selected = null;
+          let selectedIssue = null;
           let selectedAuthorizationComment = null;
+          let selectedAuthorizationBodyHash = null;
           (async () => {
             await testTargetExistenceGuard();
             await testTargetExistenceGuardLive();
             const issues = await api('/issues?state=open&per_page=100&sort=created&direction=asc');
             const queue = issues.filter(issue => !issue.pull_request && issue.user?.login === 'kundelazhang' && taskPrefix.test(issue.title || ''));
             for (const candidate of queue) {
-              const comments = await api(`/issues/${candidate.number}/comments?per_page=100`);
-              const authorizationComment = comments.find(comment =>
-                comment.user?.login === 'kundelazhang' &&
-                (comment.body || '').includes('<!-- NEXUS_OWNER_AUTH: APPROVED NX-AUTO-PILOT-001 -->')
-              );
-              if (!authorizationComment) continue;
+              const candidateIssue = await api(`/issues/${candidate.number}`);
+              const candidateBodyHash = sha256(candidateIssue.body || '');
+              const comments = await listAllComments(candidate.number);
+              const authorizationComment = latestOwnerAuthorization(comments);
+              const approval = authorizationComment && (authorizationComment.body || '').match(approvalMarker);
+              // The newest Owner event wins. A revoke, malformed approval, or stale body hash fails closed.
+              if (!approval || approval[1] !== candidateBodyHash) continue;
               const latest = [...comments].reverse().find(comment =>
                 comment.user?.login === 'github-actions[bot]' &&
                 /<!-- AGENT06_AUTONOMOUS:(CLAIMED|RUNNING|HANDOFF_REQUIRED|COMPLETED|BLOCKED) -->/.test(comment.body || '')
@@ -157,7 +202,9 @@ jobs:
                 if (age < 30 * 60 * 1000) continue;
               }
               selected = candidate;
+              selectedIssue = candidateIssue;
               selectedAuthorizationComment = authorizationComment;
+              selectedAuthorizationBodyHash = candidateBodyHash;
               break;
             }
 
@@ -168,8 +215,9 @@ jobs:
               return;
             }
 
-            const issue = await api(`/issues/${selected.number}`);
+            const issue = selectedIssue;
             const body = issue.body || '';
+            await assertAuthorizationCurrent(issue.number, selectedAuthorizationBodyHash, selectedAuthorizationComment.id);
             const checks = [
               issue.user?.login === 'kundelazhang',
               selectedAuthorizationComment?.user?.login === 'kundelazhang',
@@ -210,6 +258,9 @@ jobs:
             });
 
             await assertTargetDoesNotExist(branch);
+
+            // Re-check revocation, superseding authorization, and task-body version immediately before the write.
+            await assertAuthorizationCurrent(issue.number, selectedAuthorizationBodyHash, selectedAuthorizationComment.id);
 
             const encoded = Buffer.from(content, 'utf8').toString('base64');
             const writeResult = await api(`/contents/${targetPath}`, 'PUT', {
