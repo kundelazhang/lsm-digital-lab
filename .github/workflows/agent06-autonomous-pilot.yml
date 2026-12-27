@@ -36,7 +36,7 @@ jobs:
           node <<'NODE'
           const fs = require('node:fs');
           const crypto = require('node:crypto');
-          const stepSummaryPath = stepSummaryPath;
+          const stepSummaryPath = process.env.GITHUB_STEP_SUMMARY;
           if (!stepSummaryPath) throw new Error('GITHUB_STEP_SUMMARY runner-provided path is missing; refusing to continue.');
 
           const [owner, repo] = process.env.GH_REPOSITORY.split('/');
@@ -210,7 +210,7 @@ jobs:
 
             if (!selected) {
               const message = 'No eligible task found; queue is empty, completed, or held by a fresh lease.';
-              fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, `## AGENT-06 Pilot\n\nQUEUE_RESULT=IDLE\n\n${message}\n`);
+              fs.appendFileSync(stepSummaryPath, `## AGENT-06 Pilot\n\nQUEUE_RESULT=IDLE\n\n${message}\n`);
               console.log('QUEUE_RESULT=IDLE');
               return;
             }
@@ -284,7 +284,7 @@ jobs:
               '- Workflow run: ' + process.env.GH_SERVER_URL + '/' + process.env.GH_REPOSITORY + '/actions/runs/' + process.env.GH_RUN_ID
             ]);
 
-            fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, [
+            fs.appendFileSync(stepSummaryPath, [
               '## AGENT-06 Autonomous Pilot',
               '',
               '- QUEUE_RESULT=HANDOFF_REQUIRED',
@@ -314,7 +314,7 @@ jobs:
                 console.error('Could not publish BLOCKED report:', reportError);
               }
             }
-            fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, `## AGENT-06 Pilot\n\nRESULT=BLOCKED\n\n${String(error.stack || error)}\n`);
+            fs.appendFileSync(stepSummaryPath, `## AGENT-06 Pilot\n\nRESULT=BLOCKED\n\n${String(error.stack || error)}\n`);
             process.exitCode = 1;
           });
           NODE
