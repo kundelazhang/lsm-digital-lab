@@ -142,6 +142,36 @@ jobs:
             return events.length ? events[events.length - 1] : null;
           }
 
+          function currentApprovalForBody(comments, bodyHash) {
+            const latest = latestOwnerAuthorization(comments);
+            const match = latest && (latest.body || '').match(approvalMarker);
+            return match && match[1] === bodyHash ? latest : null;
+          }
+
+          function testAuthorizationLifecycle() {
+            const bodyHash = sha256('immutable task contract v1');
+            const approval = {
+              id: 1, created_at: '2026-12-27T00:00:00Z',
+              user: { login: 'kundelazhang' },
+              body: `<!-- NEXUS_OWNER_AUTH: APPROVED NX-AUTO-PILOT-001 BODY_SHA256=${bodyHash} -->`
+            };
+            const revoke = {
+              id: 2, created_at: '2026-12-27T00:01:00Z',
+              user: { login: 'kundelazhang' },
+              body: revocationMarker
+            };
+            const reapproval = {
+              id: 3, created_at: '2026-12-27T00:02:00Z',
+              user: { login: 'kundelazhang' },
+              body: `<!-- NEXUS_OWNER_AUTH: APPROVED NX-AUTO-PILOT-001 BODY_SHA256=${bodyHash} -->`
+            };
+            if (currentApprovalForBody([approval], bodyHash)?.id !== 1) throw new Error('Authorization lifecycle test failed: valid approval rejected.');
+            if (currentApprovalForBody([approval, revoke], bodyHash) !== null) throw new Error('Authorization lifecycle test failed: later revocation was ignored.');
+            if (currentApprovalForBody([approval], sha256('modified task contract v2')) !== null) throw new Error('Authorization lifecycle test failed: changed task body retained approval.');
+            if (currentApprovalForBody([approval, revoke, reapproval], bodyHash)?.id !== 3) throw new Error('Authorization lifecycle test failed: later re-approval was not accepted.');
+            console.log('AUTHORIZATION_LIFECYCLE_TEST=PASSED (valid, revoked, stale-body, and re-approved cases)');
+          }
+
           async function assertAuthorizationCurrent(issueNumber, expectedBodyHash, expectedCommentId) {
             const currentIssue = await api(`/issues/${issueNumber}`);
             const currentBodyHash = sha256(currentIssue.body || '');
@@ -149,9 +179,8 @@ jobs:
               throw new Error('Owner authorization expired: task issue body changed after approval.');
             }
             const comments = await listAllComments(issueNumber);
-            const latest = latestOwnerAuthorization(comments);
-            const match = latest && (latest.body || '').match(approvalMarker);
-            if (!latest || latest.id !== expectedCommentId || !match || match[1] !== currentBodyHash) {
+            const latest = currentApprovalForBody(comments, currentBodyHash);
+            if (!latest || latest.id !== expectedCommentId) {
               throw new Error('Owner authorization is missing, revoked, superseded, or bound to a different task body.');
             }
             return latest;
@@ -179,6 +208,7 @@ jobs:
           let selectedAuthorizationBodyHash = null;
           (async () => {
             await testTargetExistenceGuard();
+            testAuthorizationLifecycle();
             await testTargetExistenceGuardLive();
             const issues = await api('/issues?state=open&per_page=100&sort=created&direction=asc');
             const queue = issues.filter(issue => !issue.pull_request && issue.user?.login === 'kundelazhang' && taskPrefix.test(issue.title || ''));
@@ -186,10 +216,9 @@ jobs:
               const candidateIssue = await api(`/issues/${candidate.number}`);
               const candidateBodyHash = sha256(candidateIssue.body || '');
               const comments = await listAllComments(candidate.number);
-              const authorizationComment = latestOwnerAuthorization(comments);
-              const approval = authorizationComment && (authorizationComment.body || '').match(approvalMarker);
               // The newest Owner event wins. A revoke, malformed approval, or stale body hash fails closed.
-              if (!approval || approval[1] !== candidateBodyHash) continue;
+              const authorizationComment = currentApprovalForBody(comments, candidateBodyHash);
+              if (!authorizationComment) continue;
               const latest = [...comments].reverse().find(comment =>
                 comment.user?.login === 'github-actions[bot]' &&
                 /<!-- AGENT06_AUTONOMOUS:(CLAIMED|RUNNING|HANDOFF_REQUIRED|COMPLETED|BLOCKED) -->/.test(comment.body || '')
