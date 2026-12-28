@@ -28,7 +28,7 @@ Outputs are written under the selected output directory. `result.json` contains 
 python -m unittest -v
 ```
 
-Tests mock the model call and verify two repeatable successful runs plus invalid-input blocking. They do **not** prove live API connectivity. A live API test requires an explicitly configured key and endpoint.
+The local Python 3.12 deterministic unittest suite passed **9 tests** (mocked model calls; no live API request). Coverage includes successful artifact and append-only log creation, missing task fields, endpoint scheme/credential validation, model exceptions, Markdown write failures, log write failures, and failed recovery writes. These tests do **not** prove live API connectivity or provider compatibility. A live API test requires an explicitly configured key and endpoint and has not been run.
 
 ## Safety boundary
 
