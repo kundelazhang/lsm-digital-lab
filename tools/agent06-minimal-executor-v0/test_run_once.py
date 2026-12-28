@@ -28,5 +28,11 @@ class MinimalExecutorTests(unittest.TestCase):
             self.assertEqual(result["status"], "BLOCKED")
             self.assertIn("must be an object", result["error"])
 
+    def test_non_https_remote_endpoint_is_rejected(self):
+        task = {"task_id": "x", "title": "t", "input": "i"}
+        with patch.dict("os.environ", {"AGENT06_API_KEY": "test-key", "AGENT06_API_URL": "http://example.com/v1/chat/completions"}):
+            with self.assertRaisesRegex(ValueError, "must use HTTPS"):
+                run_once.call_model(task)
+
 if __name__ == "__main__":
     unittest.main()
