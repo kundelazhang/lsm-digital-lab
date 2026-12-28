@@ -29,6 +29,13 @@ def call_model(task: dict[str, Any]) -> dict[str, str]:
     if not api_key:
         raise RuntimeError("AGENT06_API_KEY is not set")
     endpoint = os.environ.get("AGENT06_API_URL", "https://api.openai.com/v1/chat/completions")
+    from urllib.parse import urlsplit
+    parsed = urlsplit(endpoint)
+    local_http = parsed.scheme == "http" and parsed.hostname in {"localhost", "127.0.0.1", "::1"}
+    if parsed.scheme != "https" and not local_http:
+        raise ValueError("AGENT06_API_URL must use HTTPS (HTTP is allowed only for loopback local testing)")
+    if not parsed.hostname or parsed.username or parsed.password:
+        raise ValueError("AGENT06_API_URL must be an absolute URL without embedded credentials")
     model = os.environ.get("AGENT06_MODEL", "gpt-4o-mini")
     payload = {
         "model": model,
