@@ -9,7 +9,7 @@ No Planner/Executor/Reviewer orchestration, GitHub polling, scheduling, branch w
 ## Requirements
 
 - Python 3.10+
-- An OpenAI-compatible chat-completions endpoint and API key
+- An OpenAI-compatible chat-completions endpoint using HTTPS and an API key (HTTP is permitted only for loopback local testing)
 - No third-party Python packages
 
 ## Run once
