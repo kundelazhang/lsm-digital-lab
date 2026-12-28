@@ -1,0 +1,161 @@
+import json
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+import run_once
+
+
+class ExecutorTests(unittest.TestCase):
+
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.root = Path(self.temp.name)
+
+        self.task_file = self.root / "task.json"
+        self.task_file.write_text(
+            json.dumps({
+                "task_id": "TEST-001",
+                "title": "Test task",
+                "input": "Test input",
+            }),
+            encoding="utf-8",
+        )
+
+        self.output = self.root / "output"
+
+    def mock_result(self, task):
+        return {
+            "summary": "Test summary",
+            "result": "Test result",
+        }
+
+    def read_json(self):
+        return json.loads(
+            (self.output / "result.json").read_text(encoding="utf-8")
+        )
+
+    def read_markdown(self):
+        return (self.output / "result.md").read_text(encoding="utf-8")
+
+    def test_success_writes_artifacts_and_appends_log(self):
+        with patch.object(run_once, "call_model", self.mock_result):
+            first = run_once.run(self.task_file, self.output)
+            second = run_once.run(self.task_file, self.output)
+
+        self.assertEqual(first["status"], "PASS")
+        self.assertEqual(second["status"], "PASS")
+        self.assertEqual(self.read_json()["status"], "PASS")
+        self.assertIn("Test summary", self.read_markdown())
+        self.assertIn("Test result", self.read_markdown())
+
+        log_lines = (self.output / "run.log").read_text(
+            encoding="utf-8"
+        ).splitlines()
+        self.assertEqual(len(log_lines), 2)
+
+    def test_missing_task_field_fails_closed(self):
+        self.task_file.write_text(
+            json.dumps({"task_id": "TEST-002"}),
+            encoding="utf-8",
+        )
+
+        result = run_once.run(self.task_file, self.output)
+
+        self.assertEqual(result["status"], "BLOCKED")
+        self.assertEqual(self.read_json()["status"], "BLOCKED")
+        self.assertIn("Execution blocked", self.read_markdown())
+
+    def test_non_https_remote_endpoint_is_rejected(self):
+        with self.assertRaises(ValueError):
+            run_once.validate_endpoint("http://example.com/v1/chat")
+
+    def test_loopback_http_and_https_are_allowed(self):
+        run_once.validate_endpoint("http://localhost:8000/v1/chat")
+        run_once.validate_endpoint("http://127.0.0.1:8000/v1/chat")
+        run_once.validate_endpoint("http://[::1]:8000/v1/chat")
+        run_once.validate_endpoint("https://example.com/v1/chat")
+
+    def test_invalid_endpoint_is_rejected(self):
+        invalid_urls = [
+            "ftp://example.com/api",
+            "http:///missing-host",
+            "https://user:password@example.com/api",
+        ]
+
+        for url in invalid_urls:
+            with self.subTest(url=url):
+                with self.assertRaises(ValueError):
+                    run_once.validate_endpoint(url)
+
+    def test_model_exception_fails_closed(self):
+        def fail(task):
+            raise RuntimeError("simulated model failure")
+
+        with patch.object(run_once, "call_model", fail):
+            result = run_once.run(self.task_file, self.output)
+
+        self.assertEqual(result["status"], "BLOCKED")
+        self.assertIn("simulated model failure", result["error"])
+        self.assertEqual(self.read_json()["status"], "BLOCKED")
+        self.assertIn("Execution blocked", self.read_markdown())
+
+    def test_markdown_write_failure_fails_closed(self):
+        original = run_once.atomic_write
+
+        def fail_markdown(path, content):
+            if path.name == "result.md":
+                raise OSError("simulated markdown write failure")
+            return original(path, content)
+
+        with patch.object(run_once, "call_model", self.mock_result):
+            with patch.object(run_once, "atomic_write", fail_markdown):
+                result = run_once.run(self.task_file, self.output)
+
+        self.assertEqual(result["status"], "BLOCKED")
+        self.assertIn("simulated markdown write failure", result["error"])
+        self.assertEqual(self.read_json()["status"], "BLOCKED")
+
+    def test_log_write_failure_downgrades_pass(self):
+        with patch.object(run_once, "call_model", self.mock_result):
+            with patch.object(
+                run_once,
+                "append_log",
+                side_effect=OSError("simulated log failure"),
+            ):
+                result = run_once.run(self.task_file, self.output)
+
+        self.assertEqual(result["status"], "BLOCKED")
+        self.assertIn("log_error", result)
+        self.assertEqual(self.read_json()["status"], "BLOCKED")
+        self.assertIn("Execution blocked", self.read_markdown())
+        self.assertIn("log_error", self.read_markdown())
+
+    def test_artifact_failure_is_reported_when_recovery_write_fails(self):
+        original = run_once.atomic_write
+
+        def fail_markdown(path, content):
+            if path.name == "result.md":
+                raise OSError("simulated markdown write failure")
+
+            if path.name == "result.json" and '"status": "BLOCKED"' in content:
+                raise OSError("simulated recovery write failure")
+
+            return original(path, content)
+
+        with patch.object(run_once, "call_model", self.mock_result):
+            with patch.object(run_once, "atomic_write", fail_markdown):
+                result = run_once.run(self.task_file, self.output)
+
+        self.assertEqual(result["status"], "BLOCKED")
+        self.assertIn("artifact_error", result)
+        self.assertIn(
+            "simulated recovery write failure",
+            result["artifact_error"],
+        )
+
+
+if __name__ == "__main__":
+    unittest.main()
