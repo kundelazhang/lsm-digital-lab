@@ -1,0 +1,5 @@
+{
+  "task_id": "NX-A06-V0-001",
+  "title": "Summarize a supplied task brief",
+  "input": "Paste the task brief here. The executor must distinguish supported facts from missing information."
+}
