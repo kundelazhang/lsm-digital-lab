@@ -152,9 +152,9 @@ class ExecutorTests(unittest.TestCase):
 
         self.assertEqual(result["status"], "BLOCKED")
         self.assertIn("artifact_error", result)
-        self.assertIn(
-            "simulated recovery write failure",
+        self.assertEqual(
             result["artifact_error"],
+            "OSError: details withheld",
         )
 
 
