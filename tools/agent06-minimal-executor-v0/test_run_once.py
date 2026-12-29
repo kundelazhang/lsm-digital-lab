@@ -134,6 +134,23 @@ class ExecutorTests(unittest.TestCase):
         self.assertIn("Execution blocked", self.read_markdown())
         self.assertIn("log_error", self.read_markdown())
 
+    def test_log_failure_artifact_error_is_redacted(self):
+        def fail_log(path, entry):
+            raise OSError("secret-token-log-path")
+
+        def fail_artifacts(output_dir, record, title=None):
+            if record.get("status") == "BLOCKED":
+                raise OSError("secret-token-artifact-path")
+
+        with patch.object(run_once, "call_model", self.mock_result):
+            with patch.object(run_once, "append_log", fail_log):
+                with patch.object(run_once, "write_artifacts", fail_artifacts):
+                    result = run_once.run(self.task_file, self.output)
+
+        self.assertEqual(result["status"], "BLOCKED")
+        self.assertEqual(result["artifact_error"], "OSError: details withheld")
+        self.assertNotIn("secret-token", json.dumps(result))
+
     def test_artifact_failure_is_reported_when_recovery_write_fails(self):
         original = run_once.atomic_write
 
