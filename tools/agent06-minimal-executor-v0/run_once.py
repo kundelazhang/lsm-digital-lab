@@ -301,9 +301,7 @@ def run(task_path: Path, output_dir: Path) -> dict[str, Any]:
             try:
                 write_artifacts(output_dir, record)
             except Exception as artifact_exc:
-                record["artifact_error"] = (
-                    f"{type(artifact_exc).__name__}: {artifact_exc}"
-                )
+                record["artifact_error"] = safe_error(artifact_exc)
 
     return record
 
