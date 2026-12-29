@@ -70,6 +70,24 @@ Both implementations must use the same fixtures and pass equivalent tests:
 
 The request-count requirement is strict. If Pydantic AI cannot reliably meet it with documented configuration and a testable transport, it is not suitable for this V0 contract.
 
+## Implementation comparison (source review)
+
+The experiment branch is additive: it does not replace or modify the standard-library V0 executor.
+
+| Concern | Standard-library V0 | Pydantic AI experiment |
+|---|---|---|
+| Model request | Direct `urllib.request` POST and manual response parsing | Pydantic AI Agent over OpenAI SDK/provider |
+| Structured output | JSON object mode + manual required-field checks | `ToolOutput(ModelResult)` + Pydantic validation |
+| Retry control | One explicit HTTP request in the current implementation | Explicitly disabled at SDK, Agent, and output-tool layers; request-count tests cover 429, 500, invalid output, and valid output |
+| Endpoint validation | HTTPS/loopback and credential checks in V0 | Reuses V0 `validate_endpoint` before client creation |
+| Artifact persistence | `result.json`, `result.md`, atomic per-file writes | Not implemented in the adapter; must remain in V0 runner |
+| Audit log | Append-only `run.log`, flush + fsync | Not implemented in the adapter; must remain in V0 runner |
+| Failure handling | BLOCKED record and artifact/log recovery paths | Agent exceptions propagate; adapter-to-runner mapping is not yet integrated |
+| Dependencies | Python standard library only | Pydantic AI, Pydantic, OpenAI SDK and transitive dependencies |
+| Tests | 9 V0 tests | 9 adapter tests (latest user-reported local run) |
+
+Preliminary assessment: Pydantic AI reduces custom model-protocol and output-validation code, but it does not replace the V0 execution lifecycle. The experiment currently adds dependencies and a second adapter path while leaving artifact writing, append-only audit logging, and BLOCKED recovery to be integrated. Therefore, the evidence supports the retry/structured-output capability, not adoption as a complete executor.
+
 ## Decision criteria
 
 Adopt Pydantic AI only if it:
@@ -88,6 +106,7 @@ Otherwise retain the existing standard-library implementation and reuse only nar
 - Adapter accepts an injected AsyncOpenAI client only to support deterministic fake-transport integration tests; normal construction still requires `AGENT06_API_KEY` and validates the endpoint.
 - Local user-reported evidence on commit `7e75279`: 6/6 tests passed, including exactly one HTTP attempt for a simulated 500 response.
 - User-reported local result on commit `7ad8dd9`: 8/8 tests passed, including simulated HTTP 429/500 and malformed structured output through the actual Agent path; the latter raised `OutputRetriesExceeded` after exactly one HTTP request.
-- A further success-path integration test has now been added. It captures the actual structured-output tool name from Pydantic AI's outgoing request, returns a matching valid tool call, and asserts a valid `ModelResult` with exactly one HTTP request. This newest test is pending local execution.
+- User-reported local result on commit `e804d73`: 9/9 adapter tests passed. This includes the valid structured-output Agent path (dynamic tool-name capture and exactly one HTTP request), invalid structured output (exactly one request), and HTTP 429/500 (exactly one request).
+- Source comparison against the standard-library V0 is documented above. Pydantic AI is not yet integrated with V0 artifact persistence, append-only audit logging, or BLOCKED recovery; no adoption decision is made.
 - No live API request made; no API key required by the fake-transport tests.
 - No merge, deployment, database, secret, repository-permission, or production action.
