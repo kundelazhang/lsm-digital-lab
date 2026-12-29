@@ -128,3 +128,10 @@ Branch: experiment/agent06-pydantic-v0-lifecycle (based on this experiment branc
 Owner-local validation (reported 2026-12-29):
 `python -m unittest -v test_run_once test_pydantic_adapter`
 Result: 21 tests passed (12 runner + 9 adapter), 0 failures, 0 errors; 0.603 seconds; Python 3.12.10 / Pydantic AI 2.85.0. The tests use deterministic fake transports and do not make live API calls. This is owner-reported local evidence, not a GitHub Actions run.
+
+## Second-pass lifecycle review
+
+- Review found that the Pydantic AI backend did not set an explicit SDK request timeout, unlike the stdlib backend's bounded HTTP request.
+- The adapter now configures the OpenAI SDK timeout to 60 seconds while keeping SDK retries disabled; the configuration test asserts both values.
+- Owner-local rerun of the combined suite is required after this change. The previously reported 21/21 result predates this timeout hardening and does not validate the latest commit.
+- No live API call was made. PR remains experimental and Draft.
