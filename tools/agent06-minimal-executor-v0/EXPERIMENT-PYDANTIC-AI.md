@@ -1,0 +1,91 @@
+# AGENT-06 V0 adapter experiment: Pydantic AI
+
+Status: EXPERIMENT ONLY — no production adoption decision.
+
+## Objective
+
+Compare the existing standard-library executor with a minimal Pydantic AI adapter using the same task contract, output contract, and acceptance tests. The experiment must establish whether a framework removes meaningful code/maintenance burden without weakening the single-request, fail-closed boundary.
+
+## Current baseline (branch: agent06/minimal-executor-v0)
+
+The current implementation is deliberately dependency-free and already provides:
+- JSON task loading and required-field checks.
+- HTTPS-only remote endpoint validation (HTTP only for loopback).
+- One explicit HTTP POST in call_model.
+- JSON response parsing and non-empty summary / result validation.
+- Per-file atomic writes for result.json and result.md.
+- Append-only JSONL run.log with fsync.
+- Fail-closed BLOCKED results, including artifact/log write failures.
+- Mock-based deterministic tests.
+
+Important baseline caveat: the HTTP implementation uses Python's standard library and does not have a third-party SDK retry layer. The current tests must be run locally before this baseline is marked verified.
+
+## Candidate: Pydantic AI
+
+Official documentation:
+- https://pydantic.dev/docs/ai/models/openai/
+- https://pydantic.dev/docs/ai/models/compatible-apis/
+- https://pydantic.dev/docs/ai/core-concepts/output/
+- https://pydantic.dev/docs/ai/core-concepts/retries/
+
+Potential reuse:
+- Pydantic models and schema validation.
+- OpenAI and OpenAI-compatible provider adapters.
+- Structured output handling.
+- Standardized model/provider abstraction.
+
+Risks to prove, not assume:
+- Pydantic AI has multiple retry layers. Output validation retries can trigger another model request; the experiment must set output retries to zero.
+- The underlying OpenAI SDK may retry transport failures. Its retry policy must be explicitly disabled for a strict one-wire-attempt policy.
+- Some providers' structured-output/tool support differs. Compatibility must be tested against the intended endpoint.
+- Pydantic AI adds third-party dependencies and transitive maintenance/security surface.
+- A successful framework run does not replace Kundela's own policy gate, artifact persistence, audit record, or human approval.
+
+## Experiment constraints
+
+1. No live API calls in CI or local deterministic tests.
+2. No API key in source, fixtures, logs, or GitHub.
+3. No automatic retry at either framework output-validation layer or underlying SDK transport layer.
+4. No tools, handoffs, delegation, loops, scheduling, GitHub polling, filesystem access by the model, or autonomous side effects.
+5. Keep artifact writing and audit logging under the existing executor's control.
+6. Do not modify PR #16, main, production, databases, secrets, repository permissions, or deployment settings.
+7. No paid service or API call is authorized by this experiment.
+
+## Apples-to-apples acceptance matrix
+
+Both implementations must use the same fixtures and pass equivalent tests:
+
+| Test | Required result |
+|---|---|
+| Valid task + valid structured response | PASS; same result schema |
+| Missing/invalid task fields | BLOCKED before model call |
+| Invalid/incomplete model output | BLOCKED; no second model request |
+| Simulated provider/network error | BLOCKED; no hidden transport retry |
+| Artifact write failure | BLOCKED and surfaced |
+| Log write failure | PASS must be downgraded to BLOCKED |
+| Output files | result.json + result.md |
+| Audit log | one append-only JSONL record per run |
+| Secret handling | no key persisted or logged |
+| Request count | exactly one outbound request on success; never more than one |
+
+The request-count requirement is strict. If Pydantic AI cannot reliably meet it with documented configuration and a testable transport, it is not suitable for this V0 contract.
+
+## Decision criteria
+
+Adopt Pydantic AI only if it:
+- Passes the full equivalent test suite, including a request-counting fake transport.
+- Has a materially smaller or clearer adapter than the standard-library baseline.
+- Does not add disproportionate dependency/security/maintenance cost.
+- Preserves provider configurability without weakening endpoint validation.
+- Has clear documented control of all retry layers.
+
+Otherwise retain the existing standard-library implementation and reuse only narrowly useful components (for example Pydantic validation if it proves worthwhile).
+
+## Current status
+
+- Experiment branch created from agent06/minimal-executor-v0.
+- No framework dependency added.
+- No source implementation changed.
+- No tests executed by this branch creation.
+- No live API request made.
+- No merge, deployment, or production action.
