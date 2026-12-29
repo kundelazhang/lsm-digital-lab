@@ -38,6 +38,7 @@ def build_agent(openai_client: AsyncOpenAI | None = None) -> Agent:
             base_url=base_url,
             api_key=api_key,
             max_retries=0,
+            timeout=60.0,
         )
     provider = OpenAIProvider(openai_client=openai_client)
     model = OpenAIChatModel(model_name, provider=provider)
