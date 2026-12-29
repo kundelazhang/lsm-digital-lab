@@ -83,9 +83,10 @@ Otherwise retain the existing standard-library implementation and reuse only nar
 
 ## Current status
 
-- Experiment branch created from agent06/minimal-executor-v0.
-- No framework dependency added.
-- No source implementation changed.
-- No tests executed by this branch creation.
-- No live API request made.
-- No merge, deployment, or production action.
+- Experiment branch created from agent06/minimal-executor-v0; PR #17 remains Draft and unmerged.
+- Pydantic AI adapter uses `ToolOutput(ModelResult, max_retries=0)`, Agent `retries=0`, model `max_retries=0`, and an explicitly injected `AsyncOpenAI(max_retries=0)` client.
+- Adapter accepts an injected AsyncOpenAI client only to support deterministic fake-transport integration tests; normal construction still requires `AGENT06_API_KEY` and validates the endpoint.
+- Local user-reported evidence on commit `7e75279`: 6/6 tests passed, including exactly one HTTP attempt for a simulated 500 response.
+- New tests are pending local execution: simulated HTTP 429 request count, and a malformed structured output returned through the actual Pydantic AI Agent path. The latter must raise `OutputRetriesExceeded` after exactly one HTTP request.
+- No live API request made; no API key required by the fake-transport tests.
+- No merge, deployment, database, secret, repository-permission, or production action.
