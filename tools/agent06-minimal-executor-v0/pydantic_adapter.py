@@ -8,6 +8,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from pydantic_ai import Agent
 from pydantic_ai.models.openai import OpenAIChatModel
 from pydantic_ai.providers.openai import OpenAIProvider
+from openai import AsyncOpenAI
 
 
 class ModelResult(BaseModel):
@@ -27,7 +28,14 @@ def build_agent() -> Agent:
     base_url = os.environ.get("AGENT06_API_BASE_URL", "https://api.openai.com/v1")
     validate_endpoint(base_url)
     model_name = os.environ.get("AGENT06_MODEL", "gpt-4o-mini")
-    provider = OpenAIProvider(base_url=base_url, api_key=api_key)
+    # Disable the OpenAI SDK's transport retries explicitly. Agent retries and
+    # model-level settings alone are not sufficient evidence for this boundary.
+    openai_client = AsyncOpenAI(
+        base_url=base_url,
+        api_key=api_key,
+        max_retries=0,
+    )
+    provider = OpenAIProvider(openai_client=openai_client)
     model = OpenAIChatModel(model_name, provider=provider)
 
     return Agent(
