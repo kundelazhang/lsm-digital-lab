@@ -93,6 +93,64 @@ class AdapterTests(unittest.TestCase):
 
         asyncio.run(run_test())
 
+
+    def test_agent_valid_structured_output_succeeds_with_one_request(self):
+        async def run_test():
+            requests = []
+
+            def handler(request):
+                requests.append(request)
+                import json
+                body = json.loads(request.content)
+                tools = body.get("tools", [])
+                self.assertTrue(tools, "Pydantic AI must send a structured-output tool")
+                tool_name = tools[0]["function"]["name"]
+                arguments = json.dumps({
+                    "summary": "Deterministic success",
+                    "result": "Valid structured result",
+                })
+                return httpx2.Response(
+                    200,
+                    json={
+                        "id": "chatcmpl-success",
+                        "object": "chat.completion",
+                        "created": 1,
+                        "model": "gpt-4o-mini",
+                        "choices": [{
+                            "index": 0,
+                            "message": {
+                                "role": "assistant",
+                                "tool_calls": [{
+                                    "id": "call_success",
+                                    "type": "function",
+                                    "function": {
+                                        "name": tool_name,
+                                        "arguments": arguments,
+                                    },
+                                }],
+                            },
+                            "finish_reason": "tool_calls",
+                        }],
+                    },
+                    request=request,
+                )
+
+            http_client = httpx2.AsyncClient(transport=httpx2.MockTransport(handler))
+            async with AsyncOpenAI(
+                api_key="test-only",
+                base_url="https://api.openai.com/v1",
+                http_client=http_client,
+                max_retries=0,
+            ) as client:
+                agent = pydantic_adapter.build_agent(openai_client=client)
+                result = await agent.run("Return a valid deterministic result.")
+
+            self.assertEqual(result.output.summary, "Deterministic success")
+            self.assertEqual(result.output.result, "Valid structured result")
+            self.assertEqual(len(requests), 1, "Successful Agent run must use one HTTP request")
+
+        asyncio.run(run_test())
+
     def test_agent_output_validation_failure_does_not_retry_request(self):
         async def run_test():
             requests = []
