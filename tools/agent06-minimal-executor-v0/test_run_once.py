@@ -98,7 +98,8 @@ class ExecutorTests(unittest.TestCase):
             result = run_once.run(self.task_file, self.output)
 
         self.assertEqual(result["status"], "BLOCKED")
-        self.assertIn("simulated model failure", result["error"])
+        self.assertIn("RuntimeError: details withheld", result["error"])
+        self.assertNotIn("simulated model failure", self.read_json()["error"])
         self.assertEqual(self.read_json()["status"], "BLOCKED")
         self.assertIn("Execution blocked", self.read_markdown())
 
@@ -115,7 +116,7 @@ class ExecutorTests(unittest.TestCase):
                 result = run_once.run(self.task_file, self.output)
 
         self.assertEqual(result["status"], "BLOCKED")
-        self.assertIn("simulated markdown write failure", result["error"])
+        self.assertIn("OSError: details withheld", result["error"])
         self.assertEqual(self.read_json()["status"], "BLOCKED")
 
     def test_log_write_failure_downgrades_pass(self):
@@ -189,7 +190,7 @@ class ExecutorTests(unittest.TestCase):
                 result = run_once.run(self.task_file, self.output)
 
         self.assertEqual(result["status"], "BLOCKED")
-        self.assertIn("simulated adapter failure", result["error"])
+        self.assertEqual(result["error"], "RuntimeError: details withheld")
         self.assertEqual(self.read_json()["status"], "BLOCKED")
         log = json.loads((self.output / "run.log").read_text(encoding="utf-8"))
         self.assertEqual(log["status"], "BLOCKED")
@@ -199,7 +200,7 @@ class ExecutorTests(unittest.TestCase):
             result = run_once.run(self.task_file, self.output)
 
         self.assertEqual(result["status"], "BLOCKED")
-        self.assertIn("unsupported AGENT06_BACKEND", result["error"])
+        self.assertEqual(result["error"], "ValueError: details withheld")
         self.assertEqual(self.read_json()["status"], "BLOCKED")
 
 
