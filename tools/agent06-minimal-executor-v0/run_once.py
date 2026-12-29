@@ -212,6 +212,11 @@ def append_log(path: Path, entry: dict[str, Any]) -> None:
         os.fsync(handle.fileno())
 
 
+def safe_error(exc: Exception) -> str:
+    """Persist exception class only; third-party messages may contain secrets or payloads."""
+    return f"{type(exc).__name__}: details withheld"
+
+
 def run(task_path: Path, output_dir: Path) -> dict[str, Any]:
     started = time.time()
     task_id = "unknown"
@@ -247,7 +252,7 @@ def run(task_path: Path, output_dir: Path) -> dict[str, Any]:
         record = {
             "task_id": task_id,
             "status": status,
-            "error": f"{type(exc).__name__}: {exc}",
+            "error": safe_error(exc),
         }
 
         try:
@@ -256,7 +261,7 @@ def run(task_path: Path, output_dir: Path) -> dict[str, Any]:
 
         except Exception as artifact_exc:
             record["artifact_error"] = (
-                f"{type(artifact_exc).__name__}: {artifact_exc}"
+                safe_error(artifact_exc)
             )
 
             try:
@@ -285,7 +290,7 @@ def run(task_path: Path, output_dir: Path) -> dict[str, Any]:
 
     except Exception as log_exc:
         record["log_error"] = (
-            f"{type(log_exc).__name__}: {log_exc}"
+            safe_error(log_exc)
         )
 
         if status == "PASS":
