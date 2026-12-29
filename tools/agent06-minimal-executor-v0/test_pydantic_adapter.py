@@ -5,6 +5,7 @@ from unittest.mock import Mock, patch
 
 import httpx2
 from openai import AsyncOpenAI
+from pydantic_ai.exceptions import OutputRetriesExceeded
 
 import pydantic_adapter
 
@@ -63,6 +64,35 @@ class AdapterTests(unittest.TestCase):
         asyncio.run(run_test())
 
 
+
+    def test_openai_sdk_does_not_retry_http_429(self):
+        async def run_test():
+            requests = []
+
+            def handler(request):
+                requests.append(request)
+                return httpx2.Response(
+                    429,
+                    json={"error": {"message": "simulated rate limit"}},
+                    request=request,
+                )
+
+            http_client = httpx2.AsyncClient(transport=httpx2.MockTransport(handler))
+            async with AsyncOpenAI(
+                api_key="test-only",
+                base_url="https://api.openai.com/v1",
+                http_client=http_client,
+                max_retries=0,
+            ) as client:
+                with self.assertRaises(Exception):
+                    await client.chat.completions.create(
+                        model="gpt-4o-mini",
+                        messages=[{"role": "user", "content": "test"}],
+                    )
+            self.assertEqual(len(requests), 1, "SDK must not retry HTTP 429")
+
+        asyncio.run(run_test())
+
     def test_agent_output_validation_failure_does_not_retry_request(self):
         async def run_test():
             requests = []
@@ -103,7 +133,7 @@ class AdapterTests(unittest.TestCase):
                 max_retries=0,
             ) as client:
                 agent = pydantic_adapter.build_agent(openai_client=client)
-                with self.assertRaises(Exception):
+                with self.assertRaises(OutputRetriesExceeded):
                     await agent.run("Return a test result.")
 
             self.assertEqual(
