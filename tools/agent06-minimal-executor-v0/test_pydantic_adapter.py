@@ -62,6 +62,57 @@ class AdapterTests(unittest.TestCase):
 
         asyncio.run(run_test())
 
+
+    def test_agent_output_validation_failure_does_not_retry_request(self):
+        async def run_test():
+            requests = []
+
+            def handler(request):
+                requests.append(request)
+                return httpx2.Response(
+                    200,
+                    json={
+                        "id": "chatcmpl-test",
+                        "object": "chat.completion",
+                        "created": 1,
+                        "model": "gpt-4o-mini",
+                        "choices": [{
+                            "index": 0,
+                            "message": {
+                                "role": "assistant",
+                                "tool_calls": [{
+                                    "id": "call_test",
+                                    "type": "function",
+                                    "function": {
+                                        "name": "final_result",
+                                        "arguments": '{"summary":"","result":"invalid empty summary"}',
+                                    },
+                                }],
+                            },
+                            "finish_reason": "tool_calls",
+                        }],
+                    },
+                    request=request,
+                )
+
+            http_client = httpx2.AsyncClient(transport=httpx2.MockTransport(handler))
+            async with AsyncOpenAI(
+                api_key="test-only",
+                base_url="https://api.openai.com/v1",
+                http_client=http_client,
+                max_retries=0,
+            ) as client:
+                agent = pydantic_adapter.build_agent(openai_client=client)
+                with self.assertRaises(Exception):
+                    await agent.run("Return a test result.")
+
+            self.assertEqual(
+                len(requests), 1,
+                "Invalid structured output must fail without a second model request",
+            )
+
+        asyncio.run(run_test())
+
     def test_agent_configuration_disables_retry_layers(self):
         with patch.dict("os.environ", {"AGENT06_API_KEY": "test-only"}):
             with patch.object(pydantic_adapter, "AsyncOpenAI") as client_cls:
@@ -74,6 +125,7 @@ class AdapterTests(unittest.TestCase):
         self.assertEqual(model_cls.call_args.kwargs["provider"], provider_cls.return_value)
         self.assertEqual(agent_cls.call_args.kwargs["retries"], 0)
         self.assertEqual(agent_cls.call_args.kwargs["model_settings"]["max_retries"], 0)
+        self.assertEqual(agent_cls.call_args.kwargs["output_type"].max_retries, 0)
 
 
 if __name__ == "__main__":
