@@ -157,5 +157,52 @@ class ExecutorTests(unittest.TestCase):
         )
 
 
+    def test_pydantic_backend_dispatches_without_changing_runner_lifecycle(self):
+        import sys
+        from types import SimpleNamespace
+
+        adapter = SimpleNamespace(execute_once=lambda task: {
+            "summary": "Adapter summary",
+            "result": "Adapter result",
+        })
+        with patch.dict(sys.modules, {"pydantic_adapter": adapter}):
+            with patch.dict("os.environ", {"AGENT06_BACKEND": "pydantic-ai"}):
+                result = run_once.run(self.task_file, self.output)
+
+        self.assertEqual(result["status"], "PASS")
+        self.assertEqual(self.read_json()["summary"], "Adapter summary")
+        self.assertIn("Adapter result", self.read_markdown())
+        log = json.loads((self.output / "run.log").read_text(encoding="utf-8"))
+        self.assertEqual(log["status"], "PASS")
+        self.assertEqual(log["task_id"], "TEST-001")
+
+    def test_pydantic_backend_exception_becomes_blocked_and_logged(self):
+        import sys
+        from types import SimpleNamespace
+
+        def fail(task):
+            raise RuntimeError("simulated adapter failure")
+
+        adapter = SimpleNamespace(execute_once=fail)
+        with patch.dict(sys.modules, {"pydantic_adapter": adapter}):
+            with patch.dict("os.environ", {"AGENT06_BACKEND": "pydantic-ai"}):
+                result = run_once.run(self.task_file, self.output)
+
+        self.assertEqual(result["status"], "BLOCKED")
+        self.assertIn("simulated adapter failure", result["error"])
+        self.assertEqual(self.read_json()["status"], "BLOCKED")
+        log = json.loads((self.output / "run.log").read_text(encoding="utf-8"))
+        self.assertEqual(log["status"], "BLOCKED")
+
+    def test_unknown_backend_fails_closed(self):
+        with patch.dict("os.environ", {"AGENT06_BACKEND": "unknown"}):
+            result = run_once.run(self.task_file, self.output)
+
+        self.assertEqual(result["status"], "BLOCKED")
+        self.assertIn("unsupported AGENT06_BACKEND", result["error"])
+        self.assertEqual(self.read_json()["status"], "BLOCKED")
+
+
+
 if __name__ == "__main__":
     unittest.main()
