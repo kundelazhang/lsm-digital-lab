@@ -86,7 +86,7 @@ The experiment branch is additive: it does not replace or modify the standard-li
 | Dependencies | Python standard library only | Pydantic AI, Pydantic, OpenAI SDK and transitive dependencies |
 | Tests | 9 V0 tests | 9 adapter tests (latest user-reported local run) |
 
-Preliminary assessment: Pydantic AI reduces custom model-protocol and output-validation code, but it does not replace the V0 execution lifecycle. The experiment currently adds dependencies and a second adapter path while leaving artifact writing, append-only audit logging, and BLOCKED recovery to be integrated. Therefore, the evidence supports the retry/structured-output capability, not adoption as a complete executor.
+Preliminary assessment: Pydantic AI reduces custom model-protocol and output-validation code, but it does not replace the V0 execution lifecycle. The experiment adds dependencies and a second adapter path. A follow-on lifecycle branch now wires the adapter behind an explicit opt-in backend selector while retaining the V0 runner as the sole owner of artifact writing, append-only audit logging, and BLOCKED recovery; this integration still requires local test confirmation. Therefore, the evidence supports the retry/structured-output capability, not adoption as a complete executor.
 
 ## Decision criteria
 
@@ -110,3 +110,21 @@ Otherwise retain the existing standard-library implementation and reuse only nar
 - Source comparison against the standard-library V0 is documented above. Pydantic AI is not yet integrated with V0 artifact persistence, append-only audit logging, or BLOCKED recovery; no adoption decision is made.
 - No live API request made; no API key required by the fake-transport tests.
 - No merge, deployment, database, secret, repository-permission, or production action.
+
+
+## Lifecycle integration prototype (follow-on branch)
+
+Branch: experiment/agent06-pydantic-v0-lifecycle (based on this experiment branch).
+
+- AGENT06_BACKEND defaults to stdlib; pydantic-ai must be explicitly selected.
+- Adapter import is lazy, preserving the dependency-free default path.
+- Both backends return the same summary/result contract into the existing V0 run() lifecycle.
+- Existing runner owns result.json/result.md writes, append-only run.log, and BLOCKED recovery; adapter does not write files or logs.
+- Unknown backend values fail closed.
+- Added runner-level tests for adapter success flowing through artifacts/log, adapter exceptions becoming BLOCKED and logged, and unknown backend rejection.
+- README documents the opt-in path and distinct API-root setting (AGENT06_API_BASE_URL) for the adapter.
+- No live API calls, no key in repository, no production changes.
+
+Pending owner-local validation: run the complete 21-test suite using:
+`python -m unittest -v test_run_once test_pydantic_adapter`
+The expected count is 21 (12 runner tests + 9 adapter tests). This is a test target, not a claimed result.
