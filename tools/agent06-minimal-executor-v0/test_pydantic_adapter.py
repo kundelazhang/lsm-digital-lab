@@ -63,7 +63,7 @@ class AdapterTests(unittest.TestCase):
         asyncio.run(run_test())
 
     def test_agent_configuration_disables_retry_layers(self):
-        with patch.dict("os.environ, {"AGENT06_API_KEY": "test-only"}):
+        with patch.dict("os.environ", {"AGENT06_API_KEY": "test-only"}):
             with patch.object(pydantic_adapter, "AsyncOpenAI") as client_cls:
                 with patch.object(pydantic_adapter, "OpenAIProvider") as provider_cls:
                     with patch.object(pydantic_adapter, "OpenAIChatModel") as model_cls:
