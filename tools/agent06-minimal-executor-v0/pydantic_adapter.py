@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import os
+
+from run_once import validate_endpoint
 from pydantic import BaseModel, ConfigDict, Field
 from pydantic_ai import Agent
 from pydantic_ai.models.openai import OpenAIChatModel
@@ -23,6 +25,7 @@ def build_agent() -> Agent:
         raise RuntimeError("AGENT06_API_KEY is not set")
 
     base_url = os.environ.get("AGENT06_API_BASE_URL", "https://api.openai.com/v1")
+    validate_endpoint(base_url)
     model_name = os.environ.get("AGENT06_MODEL", "gpt-4o-mini")
     provider = OpenAIProvider(base_url=base_url, api_key=api_key)
     model = OpenAIChatModel(model_name, provider=provider)
