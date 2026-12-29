@@ -5,7 +5,7 @@ import os
 
 from run_once import validate_endpoint
 from pydantic import BaseModel, ConfigDict, Field
-from pydantic_ai import Agent
+from pydantic_ai import Agent, ToolOutput
 from pydantic_ai.models.openai import OpenAIChatModel
 from pydantic_ai.providers.openai import OpenAIProvider
 from openai import AsyncOpenAI
@@ -19,8 +19,11 @@ class ModelResult(BaseModel):
     result: str = Field(min_length=1)
 
 
-def build_agent() -> Agent:
-    """Build a single-turn agent with both retry layers disabled."""
+def build_agent(openai_client: AsyncOpenAI | None = None) -> Agent:
+    """Build a single-turn agent with all retry layers disabled.
+
+    An injected client is supported for deterministic fake-transport tests only.
+    """
     api_key = os.environ.get("AGENT06_API_KEY")
     if not api_key:
         raise RuntimeError("AGENT06_API_KEY is not set")
@@ -30,17 +33,18 @@ def build_agent() -> Agent:
     model_name = os.environ.get("AGENT06_MODEL", "gpt-4o-mini")
     # Disable the OpenAI SDK's transport retries explicitly. Agent retries and
     # model-level settings alone are not sufficient evidence for this boundary.
-    openai_client = AsyncOpenAI(
-        base_url=base_url,
-        api_key=api_key,
-        max_retries=0,
-    )
+    if openai_client is None:
+        openai_client = AsyncOpenAI(
+            base_url=base_url,
+            api_key=api_key,
+            max_retries=0,
+        )
     provider = OpenAIProvider(openai_client=openai_client)
     model = OpenAIChatModel(model_name, provider=provider)
 
     return Agent(
         model,
-        output_type=ModelResult,
+        output_type=ToolOutput(ModelResult, max_retries=0),
         retries=0,
         model_settings={"max_retries": 0, "temperature": 0},
         system_prompt=(
