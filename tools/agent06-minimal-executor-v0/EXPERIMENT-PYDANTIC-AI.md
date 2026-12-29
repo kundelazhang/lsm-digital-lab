@@ -87,6 +87,7 @@ Otherwise retain the existing standard-library implementation and reuse only nar
 - Pydantic AI adapter uses `ToolOutput(ModelResult, max_retries=0)`, Agent `retries=0`, model `max_retries=0`, and an explicitly injected `AsyncOpenAI(max_retries=0)` client.
 - Adapter accepts an injected AsyncOpenAI client only to support deterministic fake-transport integration tests; normal construction still requires `AGENT06_API_KEY` and validates the endpoint.
 - Local user-reported evidence on commit `7e75279`: 6/6 tests passed, including exactly one HTTP attempt for a simulated 500 response.
-- New tests are pending local execution: simulated HTTP 429 request count, and a malformed structured output returned through the actual Pydantic AI Agent path. The latter must raise `OutputRetriesExceeded` after exactly one HTTP request.
+- User-reported local result on commit `7ad8dd9`: 8/8 tests passed, including simulated HTTP 429/500 and malformed structured output through the actual Agent path; the latter raised `OutputRetriesExceeded` after exactly one HTTP request.
+- A further success-path integration test has now been added. It captures the actual structured-output tool name from Pydantic AI's outgoing request, returns a matching valid tool call, and asserts a valid `ModelResult` with exactly one HTTP request. This newest test is pending local execution.
 - No live API request made; no API key required by the fake-transport tests.
 - No merge, deployment, database, secret, repository-permission, or production action.
