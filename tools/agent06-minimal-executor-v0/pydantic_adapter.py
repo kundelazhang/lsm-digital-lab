@@ -25,7 +25,7 @@ def build_agent(openai_client: AsyncOpenAI | None = None) -> Agent:
     An injected client is supported for deterministic fake-transport tests only.
     """
     api_key = os.environ.get("AGENT06_API_KEY")
-    if not api_key:
+    if openai_client is None and not api_key:
         raise RuntimeError("AGENT06_API_KEY is not set")
 
     base_url = os.environ.get("AGENT06_API_BASE_URL", "https://api.openai.com/v1")
