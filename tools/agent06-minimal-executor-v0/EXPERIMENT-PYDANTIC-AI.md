@@ -107,7 +107,7 @@ Otherwise retain the existing standard-library implementation and reuse only nar
 - Local user-reported evidence on commit `7e75279`: 6/6 tests passed, including exactly one HTTP attempt for a simulated 500 response.
 - User-reported local result on commit `7ad8dd9`: 8/8 tests passed, including simulated HTTP 429/500 and malformed structured output through the actual Agent path; the latter raised `OutputRetriesExceeded` after exactly one HTTP request.
 - User-reported local result on commit `e804d73`: 9/9 adapter tests passed. This includes the valid structured-output Agent path (dynamic tool-name capture and exactly one HTTP request), invalid structured output (exactly one request), and HTTP 429/500 (exactly one request).
-- Source comparison against the standard-library V0 is documented above. Pydantic AI is not yet integrated with V0 artifact persistence, append-only audit logging, or BLOCKED recovery; no adoption decision is made.
+- Source comparison against the standard-library V0 is documented above. The follow-on lifecycle prototype routes the opt-in adapter through the V0 artifact, append-only log, and BLOCKED recovery path. Owner reported 21/21 combined local deterministic tests passing on Python 3.12.10 / Pydantic AI 2.85.0. No adoption decision is made.
 - No live API request made; no API key required by the fake-transport tests.
 - No merge, deployment, database, secret, repository-permission, or production action.
 
@@ -125,6 +125,6 @@ Branch: experiment/agent06-pydantic-v0-lifecycle (based on this experiment branc
 - README documents the opt-in path and distinct API-root setting (AGENT06_API_BASE_URL) for the adapter.
 - No live API calls, no key in repository, no production changes.
 
-Pending owner-local validation: run the complete 21-test suite using:
+Owner-local validation (reported 2026-12-29):
 `python -m unittest -v test_run_once test_pydantic_adapter`
-The expected count is 21 (12 runner tests + 9 adapter tests). This is a test target, not a claimed result.
+Result: 21 tests passed (12 runner + 9 adapter), 0 failures, 0 errors; 0.603 seconds; Python 3.12.10 / Pydantic AI 2.85.0. The tests use deterministic fake transports and do not make live API calls. This is owner-reported local evidence, not a GitHub Actions run.
