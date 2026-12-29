@@ -60,6 +60,15 @@ def validate_endpoint(endpoint: str) -> None:
 
 
 def call_model(task: dict[str, Any]) -> dict[str, str]:
+    """Dispatch to the selected backend; stdlib remains the default."""
+    backend = os.environ.get("AGENT06_BACKEND", "stdlib").strip().lower()
+    if backend == "pydantic-ai":
+        # Lazy import keeps the default V0 path dependency-free.
+        from pydantic_adapter import execute_once
+        return execute_once(task)
+    if backend != "stdlib":
+        raise ValueError(f"unsupported AGENT06_BACKEND: {backend}")
+
     api_key = os.environ.get("AGENT06_API_KEY")
 
     if not api_key:
