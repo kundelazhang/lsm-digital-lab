@@ -10,7 +10,8 @@ No Planner/Executor/Reviewer orchestration, GitHub polling, scheduling, branch w
 
 - Python 3.10+
 - An OpenAI-compatible chat-completions endpoint using HTTPS and an API key (HTTP is permitted only for loopback local testing)
-- No third-party Python packages
+- Default `stdlib` backend: no third-party Python packages
+- Experimental `pydantic-ai` backend: install `requirements-experiment.txt`; opt-in only
 
 ## Run once
 
@@ -18,9 +19,20 @@ No Planner/Executor/Reviewer orchestration, GitHub polling, scheduling, branch w
 export AGENT06_API_KEY="..."
 # Optional: AGENT06_API_URL and AGENT06_MODEL
 python run_once.py task.example.json --output runs/example
+
+# Experimental backend only (install requirements-experiment.txt first)
+$env:AGENT06_BACKEND = "pydantic-ai"
+$env:AGENT06_API_BASE_URL = "https://api.openai.com/v1"
+python run_once.py task.example.json --output runs/pydantic-example
 ```
 
 Outputs are written under the selected output directory. `result.json` contains `PASS` or `BLOCKED`; `result.md` is the human-readable artifact; `run.log` receives one JSON line per attempt. Missing credentials, invalid input, network errors, and invalid model output fail closed as `BLOCKED`.
+
+## Experimental backend selection
+
+AGENT06_BACKEND defaults to stdlib. Set it to pydantic-ai to opt into the isolated adapter. The adapter is imported lazily, so the default V0 path does not require experimental dependencies. For the Pydantic AI backend, AGENT06_API_BASE_URL is the API root (for example https://api.openai.com/v1), not the full /chat/completions endpoint. The runner remains the sole owner of result.json, result.md, run.log, and BLOCKED recovery for either backend. Unknown backend values fail closed.
+
+The Pydantic AI backend is experimental and has not been live-tested. Supply AGENT06_API_KEY through the local environment; never place it in task JSON or committed files.
 
 ## Local deterministic tests
 
