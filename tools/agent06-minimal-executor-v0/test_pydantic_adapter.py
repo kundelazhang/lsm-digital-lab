@@ -217,5 +217,31 @@ class AdapterTests(unittest.TestCase):
         self.assertEqual(agent_cls.call_args.kwargs["output_type"].max_retries, 0)
 
 
+    def test_adapter_owned_client_closes_when_agent_run_raises(self):
+        from unittest.mock import AsyncMock
+
+        fake_client = Mock()
+        fake_client.close = AsyncMock()
+        fake_agent = Mock()
+        fake_agent.run_sync.side_effect = RuntimeError("simulated run failure")
+        with patch.object(
+            pydantic_adapter,
+            "_build_agent_and_owned_client",
+            return_value=(fake_agent, fake_client),
+        ):
+            with self.assertRaises(RuntimeError):
+                pydantic_adapter.execute_once({
+                    "task_id": "TEST-FAIL", "title": "Failure", "input": "Input"
+                })
+        fake_client.close.assert_awaited_once()
+
+    def test_injected_client_is_not_owned_or_closed_by_builder(self):
+        injected = Mock()
+        with patch.object(pydantic_adapter, "Agent") as agent_cls:
+            agent = pydantic_adapter.build_agent(openai_client=injected)
+        self.assertIs(agent, agent_cls.return_value)
+        injected.close.assert_not_called()
+
+
 if __name__ == "__main__":
     unittest.main()
