@@ -1,4 +1,4 @@
-"""Experimental Pydantic AI adapter; not used by the V0 executor."""
+"""Experimental Pydantic AI backend adapter used by the opt-in V0 runner."""
 from __future__ import annotations
 
 import asyncio
@@ -41,19 +41,29 @@ def _build_agent_and_owned_client(
         )
         openai_client = owned_client
 
-    provider = OpenAIProvider(openai_client=openai_client)
-    model = OpenAIChatModel(model_name, provider=provider)
-    agent = Agent(
-        model,
-        output_type=ToolOutput(ModelResult, max_retries=0),
-        retries=0,
-        model_settings={"max_retries": 0, "temperature": 0},
-        system_prompt=(
-            "Return a concise, evidence-grounded result. Do not invent facts; "
-            "identify missing information. Provide non-empty summary and result fields."
-        ),
-    )
-    return agent, owned_client
+    try:
+        provider = OpenAIProvider(openai_client=openai_client)
+        model = OpenAIChatModel(model_name, provider=provider)
+        agent = Agent(
+            model,
+            output_type=ToolOutput(ModelResult, max_retries=0),
+            retries=0,
+            model_settings={"max_retries": 0, "temperature": 0},
+            system_prompt=(
+                "Return a concise, evidence-grounded result. Do not invent facts; "
+                "identify missing information. Provide non-empty summary and result fields."
+            ),
+        )
+        return agent, owned_client
+    except BaseException:
+        # Construction failed after this adapter created the client.
+        if owned_client is not None:
+            try:
+                asyncio.run(owned_client.close())
+            except Exception:
+                # Preserve the original construction exception.
+                pass
+        raise
 
 
 def build_agent(openai_client: AsyncOpenAI) -> Agent:
