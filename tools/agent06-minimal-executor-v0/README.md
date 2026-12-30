@@ -40,7 +40,7 @@ The Pydantic AI backend is experimental and has not been live-tested. Fake-trans
 python -m unittest -v test_run_once test_pydantic_adapter
 ```
 
-Owner-reported local result on 2026-12-29: 22 tests passed, 0 failures, 0 errors. Tests use deterministic fake transports and do not make live API calls. This is local evidence, not a GitHub Actions result. Tests do not establish live provider connectivity or general provider compatibility.
+Owner-reported local result on commit `09a3e354607c4927421576faf354bb00eef3e002`: 25 tests passed, 0 failures, 0 errors. This is local evidence, not a GitHub Actions result. A subsequent P1 client-construction cleanup change adds another regression test; validation on the resulting commit is pending. Tests use deterministic fake transports and do not make live API calls. They do not establish live provider connectivity or general provider compatibility.
 
 ## Known lifecycle limitations
 
