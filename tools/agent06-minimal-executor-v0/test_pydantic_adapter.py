@@ -239,6 +239,20 @@ class AdapterTests(unittest.TestCase):
                 })
         fake_client.close.assert_awaited_once()
 
+    def test_adapter_owned_client_closes_when_agent_build_raises(self):
+        from unittest.mock import AsyncMock
+
+        fake_client = Mock()
+        fake_client.close = AsyncMock()
+        with patch.dict("os.environ", {"AGENT06_API_KEY": "test-only"}):
+            with patch.object(pydantic_adapter, "AsyncOpenAI", return_value=fake_client):
+                with patch.object(
+                    pydantic_adapter, "OpenAIProvider", side_effect=RuntimeError("simulated provider build failure")
+                ):
+                    with self.assertRaisesRegex(RuntimeError, "simulated provider build failure"):
+                        pydantic_adapter._build_agent_and_owned_client()
+        fake_client.close.assert_awaited_once()
+
     def test_injected_client_is_not_owned_or_closed_by_builder(self):
         injected = Mock()
         with patch.object(pydantic_adapter, "Agent") as agent_cls:
