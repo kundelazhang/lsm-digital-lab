@@ -24,7 +24,11 @@ class AdapterTests(unittest.TestCase):
         fake_agent.run_sync.return_value.output = pydantic_adapter.ModelResult(
             summary="Test summary", result="Test result"
         )
-        with patch.object(pydantic_adapter, "build_agent", return_value=fake_agent):
+        with patch.object(
+            pydantic_adapter,
+            "_build_agent_and_owned_client",
+            return_value=(fake_agent, None),
+        ):
             result = pydantic_adapter.execute_once({
                 "task_id": "TEST-001", "title": "Test", "input": "Input"
             })
