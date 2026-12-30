@@ -112,8 +112,9 @@ Otherwise retain the existing standard-library implementation and reuse only nar
 - Pydantic AI adapter uses ToolOutput(ModelResult, max_retries=0), Agent retries=0, model max_retries=0, and an explicitly injected AsyncOpenAI(max_retries=0, timeout=60.0) client.
 - Adapter accepts an injected AsyncOpenAI client for deterministic fake-transport tests; normal construction requires AGENT06_API_KEY and validates AGENT06_API_BASE_URL.
 - The adapter's fake transport tests establish one-request behavior for the tested OpenAI Chat Completions request/response contract. They do not prove live connectivity or compatibility with other providers/models.
-- Owner-reported local validation on 2026-12-29: 22 tests passed, 0 failures, 0 errors, 0.638 seconds. Tests used fake transports; no live API call or key was used. This is local evidence, not a GitHub Actions run.
-- Latest PR #18 head verified: 0b01d6f4fb545a8dcfd78272b2a0ad060e435012. No pull_request workflow run was found for that commit at review time.
+- Owner-reported local validation on commit `09a3e354607c4927421576faf354bb00eef3e002`: 25 tests passed, 0 failures, 0 errors, 0.461 seconds. Tests used fake transports; no live API call or key was used. This is local evidence, not a GitHub Actions run. The subsequent P1 construction-failure cleanup adds one regression test; validation on the resulting commit is pending.
+- Latest P1 lifecycle fix is being validated on the current experiment branch; the last Owner-confirmed local test SHA remains `09a3e354607c4927421576faf354bb00eef3e002`. No GitHub Actions result has yet been verified for the new fix.
 - No independent PR review is recorded at review time.
+- P1 follow-up: adapter-owned AsyncOpenAI client cleanup now covers Provider/Model/Agent construction exceptions; a regression test asserts the owned client's async close is awaited exactly once. Local validation of this follow-up is pending.
 - No merge, deployment, database, secret, repository-permission, paid-resource, or production action.
 - No decision to adopt Pydantic AI has been made.
