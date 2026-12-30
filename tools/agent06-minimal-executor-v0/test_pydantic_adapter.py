@@ -207,7 +207,7 @@ class AdapterTests(unittest.TestCase):
                 with patch.object(pydantic_adapter, "OpenAIProvider") as provider_cls:
                     with patch.object(pydantic_adapter, "OpenAIChatModel") as model_cls:
                         with patch.object(pydantic_adapter, "Agent") as agent_cls:
-                            pydantic_adapter.build_agent()
+                            pydantic_adapter._build_agent_and_owned_client()
         self.assertEqual(client_cls.call_args.kwargs["max_retries"], 0)
         self.assertEqual(client_cls.call_args.kwargs["timeout"], 60.0)
         self.assertEqual(provider_cls.call_args.kwargs["openai_client"], client_cls.return_value)
