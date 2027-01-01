@@ -60,6 +60,15 @@ def validate_endpoint(endpoint: str) -> None:
 
 
 def call_model(task: dict[str, Any]) -> dict[str, str]:
+    """Dispatch to the selected backend; stdlib remains the default."""
+    backend = os.environ.get("AGENT06_BACKEND", "stdlib").strip().lower()
+    if backend == "pydantic-ai":
+        # Lazy import keeps the default V0 path dependency-free.
+        from pydantic_adapter import execute_once
+        return execute_once(task)
+    if backend != "stdlib":
+        raise ValueError(f"unsupported AGENT06_BACKEND: {backend}")
+
     api_key = os.environ.get("AGENT06_API_KEY")
 
     if not api_key:
@@ -203,6 +212,11 @@ def append_log(path: Path, entry: dict[str, Any]) -> None:
         os.fsync(handle.fileno())
 
 
+def safe_error(exc: Exception) -> str:
+    """Persist exception class only; third-party messages may contain secrets or payloads."""
+    return f"{type(exc).__name__}: details withheld"
+
+
 def run(task_path: Path, output_dir: Path) -> dict[str, Any]:
     started = time.time()
     task_id = "unknown"
@@ -238,7 +252,7 @@ def run(task_path: Path, output_dir: Path) -> dict[str, Any]:
         record = {
             "task_id": task_id,
             "status": status,
-            "error": f"{type(exc).__name__}: {exc}",
+            "error": safe_error(exc),
         }
 
         try:
@@ -247,7 +261,7 @@ def run(task_path: Path, output_dir: Path) -> dict[str, Any]:
 
         except Exception as artifact_exc:
             record["artifact_error"] = (
-                f"{type(artifact_exc).__name__}: {artifact_exc}"
+                safe_error(artifact_exc)
             )
 
             try:
@@ -276,7 +290,7 @@ def run(task_path: Path, output_dir: Path) -> dict[str, Any]:
 
     except Exception as log_exc:
         record["log_error"] = (
-            f"{type(log_exc).__name__}: {log_exc}"
+            safe_error(log_exc)
         )
 
         if status == "PASS":
@@ -287,9 +301,7 @@ def run(task_path: Path, output_dir: Path) -> dict[str, Any]:
             try:
                 write_artifacts(output_dir, record)
             except Exception as artifact_exc:
-                record["artifact_error"] = (
-                    f"{type(artifact_exc).__name__}: {artifact_exc}"
-                )
+                record["artifact_error"] = safe_error(artifact_exc)
 
     return record
 

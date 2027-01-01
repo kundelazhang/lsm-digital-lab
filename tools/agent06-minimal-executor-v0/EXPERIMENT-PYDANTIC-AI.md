@@ -18,7 +18,10 @@ The current implementation is deliberately dependency-free and already provides:
 - Fail-closed BLOCKED results, including artifact/log write failures.
 - Mock-based deterministic tests.
 
-Important baseline caveat: the HTTP implementation uses Python's standard library and does not have a third-party SDK retry layer. The current tests must be run locally before this baseline is marked verified.
+Important baseline caveats:
+- JSON and Markdown are each written atomically, but the pair is not a cross-file transaction. A failure between writes can leave the two artifacts at different states.
+- run.log currently records task_id, status, and elapsed_seconds only. It is append-only in normal operation, but has no run ID, timestamp, source commit/version, artifact hashes, or tamper-evidence mechanism. Do not describe it as a complete or tamper-proof audit trail.
+- The HTTP implementation uses Python's standard library and does not have a third-party SDK retry layer.
 
 ## Candidate: Pydantic AI
 
@@ -37,7 +40,8 @@ Potential reuse:
 Risks to prove, not assume:
 - Pydantic AI has multiple retry layers. Output validation retries can trigger another model request; the experiment must set output retries to zero.
 - The underlying OpenAI SDK may retry transport failures. Its retry policy must be explicitly disabled for a strict one-wire-attempt policy.
-- Some providers' structured-output/tool support differs. Compatibility must be tested against the intended endpoint.
+- OpenAI-compatible services are not necessarily behaviorally interchangeable. Strict structured output / tool calling, request formats, endpoint paths, model names, and response semantics vary by provider and model. The current fake-transport tests establish behavior against the mocked OpenAI Chat Completions contract only; they do not establish compatibility with arbitrary providers.
+- Any provider/model intended for use must have its own documented contract fixture and compatibility test. A live provider test would require separate explicit authorization and a user-managed key; none is authorized or performed by this experiment.
 - Pydantic AI adds third-party dependencies and transitive maintenance/security surface.
 - A successful framework run does not replace Kundela's own policy gate, artifact persistence, audit record, or human approval.
 
@@ -47,7 +51,7 @@ Risks to prove, not assume:
 2. No API key in source, fixtures, logs, or GitHub.
 3. No automatic retry at either framework output-validation layer or underlying SDK transport layer.
 4. No tools, handoffs, delegation, loops, scheduling, GitHub polling, filesystem access by the model, or autonomous side effects.
-5. Keep artifact writing and audit logging under the existing executor's control.
+5. Keep artifact writing and run logging under the existing executor's control.
 6. Do not modify PR #16, main, production, databases, secrets, repository permissions, or deployment settings.
 7. No paid service or API call is authorized by this experiment.
 
@@ -64,7 +68,7 @@ Both implementations must use the same fixtures and pass equivalent tests:
 | Artifact write failure | BLOCKED and surfaced |
 | Log write failure | PASS must be downgraded to BLOCKED |
 | Output files | result.json + result.md |
-| Audit log | one append-only JSONL record per run |
+| Run log | one append-only JSONL record per run attempt |
 | Secret handling | no key persisted or logged |
 | Request count | exactly one outbound request on success; never more than one |
 
@@ -76,17 +80,18 @@ The experiment branch is additive: it does not replace or modify the standard-li
 
 | Concern | Standard-library V0 | Pydantic AI experiment |
 |---|---|---|
-| Model request | Direct `urllib.request` POST and manual response parsing | Pydantic AI Agent over OpenAI SDK/provider |
-| Structured output | JSON object mode + manual required-field checks | `ToolOutput(ModelResult)` + Pydantic validation |
+| Model request | Direct urllib.request POST and manual response parsing | Pydantic AI Agent over OpenAI SDK/provider |
+| Structured output | JSON object mode + manual required-field checks | ToolOutput(ModelResult) + Pydantic validation |
 | Retry control | One explicit HTTP request in the current implementation | Explicitly disabled at SDK, Agent, and output-tool layers; request-count tests cover 429, 500, invalid output, and valid output |
-| Endpoint validation | HTTPS/loopback and credential checks in V0 | Reuses V0 `validate_endpoint` before client creation |
-| Artifact persistence | `result.json`, `result.md`, atomic per-file writes | Not implemented in the adapter; must remain in V0 runner |
-| Audit log | Append-only `run.log`, flush + fsync | Not implemented in the adapter; must remain in V0 runner |
-| Failure handling | BLOCKED record and artifact/log recovery paths | Agent exceptions propagate; adapter-to-runner mapping is not yet integrated |
+| Endpoint validation | HTTPS/loopback and credential checks in V0 | Reuses V0 validate_endpoint before client creation |
+| Artifact persistence | result.json and result.md, atomic per-file writes | Not implemented in the adapter; remains owned by V0 runner |
+| Run log | Append-only run.log, flush + fsync; limited fields and no tamper evidence | Not implemented in the adapter; remains owned by V0 runner |
+| Failure handling | BLOCKED record and artifact/log recovery paths | Agent exceptions propagate; runner maps them to BLOCKED |
 | Dependencies | Python standard library only | Pydantic AI, Pydantic, OpenAI SDK and transitive dependencies |
-| Tests | 9 V0 tests | 9 adapter tests (latest user-reported local run) |
 
-Preliminary assessment: Pydantic AI reduces custom model-protocol and output-validation code, but it does not replace the V0 execution lifecycle. The experiment currently adds dependencies and a second adapter path while leaving artifact writing, append-only audit logging, and BLOCKED recovery to be integrated. Therefore, the evidence supports the retry/structured-output capability, not adoption as a complete executor.
+The JSON/Markdown pair is not transactionally atomic. The log is not a complete audit evidence chain. These are known V0 lifecycle limitations, not features supplied by Pydantic AI.
+
+Preliminary assessment: Pydantic AI reduces custom model-protocol and output-validation code, but it does not replace the V0 execution lifecycle. The follow-on lifecycle branch wires the adapter behind an explicit opt-in backend selector while retaining the V0 runner as the owner of artifact writing, run logging, and BLOCKED recovery. This is an integration prototype, not an adoption decision.
 
 ## Decision criteria
 
@@ -94,19 +99,22 @@ Adopt Pydantic AI only if it:
 - Passes the full equivalent test suite, including a request-counting fake transport.
 - Has a materially smaller or clearer adapter than the standard-library baseline.
 - Does not add disproportionate dependency/security/maintenance cost.
-- Preserves provider configurability without weakening endpoint validation.
+- Preserves endpoint validation.
 - Has clear documented control of all retry layers.
+- Passes a separately authorized compatibility test for each intended provider/model; OpenAI-compatible branding alone is insufficient.
 
 Otherwise retain the existing standard-library implementation and reuse only narrowly useful components (for example Pydantic validation if it proves worthwhile).
 
 ## Current status
 
 - Experiment branch created from agent06/minimal-executor-v0; PR #17 remains Draft and unmerged.
-- Pydantic AI adapter uses `ToolOutput(ModelResult, max_retries=0)`, Agent `retries=0`, model `max_retries=0`, and an explicitly injected `AsyncOpenAI(max_retries=0)` client.
-- Adapter accepts an injected AsyncOpenAI client only to support deterministic fake-transport integration tests; normal construction still requires `AGENT06_API_KEY` and validates the endpoint.
-- Local user-reported evidence on commit `7e75279`: 6/6 tests passed, including exactly one HTTP attempt for a simulated 500 response.
-- User-reported local result on commit `7ad8dd9`: 8/8 tests passed, including simulated HTTP 429/500 and malformed structured output through the actual Agent path; the latter raised `OutputRetriesExceeded` after exactly one HTTP request.
-- User-reported local result on commit `e804d73`: 9/9 adapter tests passed. This includes the valid structured-output Agent path (dynamic tool-name capture and exactly one HTTP request), invalid structured output (exactly one request), and HTTP 429/500 (exactly one request).
-- Source comparison against the standard-library V0 is documented above. Pydantic AI is not yet integrated with V0 artifact persistence, append-only audit logging, or BLOCKED recovery; no adoption decision is made.
-- No live API request made; no API key required by the fake-transport tests.
-- No merge, deployment, database, secret, repository-permission, or production action.
+- Lifecycle prototype branch: experiment/agent06-pydantic-v0-lifecycle; PR #18 remains Draft, open, and unmerged.
+- Pydantic AI adapter uses ToolOutput(ModelResult, max_retries=0), Agent retries=0, model max_retries=0, and an explicitly injected AsyncOpenAI(max_retries=0, timeout=60.0) client.
+- Adapter accepts an injected AsyncOpenAI client for deterministic fake-transport tests; normal construction requires AGENT06_API_KEY and validates AGENT06_API_BASE_URL.
+- The adapter's fake transport tests establish one-request behavior for the tested OpenAI Chat Completions request/response contract. They do not prove live connectivity or compatibility with other providers/models.
+- Owner-reported local validation on commit `09a3e354607c4927421576faf354bb00eef3e002`: 25 tests passed, 0 failures, 0 errors, 0.461 seconds. Tests used fake transports; no live API call or key was used. This is local evidence, not a GitHub Actions run. The subsequent P1 construction-failure cleanup adds one regression test; validation on the resulting commit is pending.
+- Latest P1 lifecycle fix is being validated on the current experiment branch; the last Owner-confirmed local test SHA remains `09a3e354607c4927421576faf354bb00eef3e002`. No GitHub Actions result has yet been verified for the new fix.
+- No independent PR review is recorded at review time.
+- P1 follow-up: adapter-owned AsyncOpenAI client cleanup now covers Provider/Model/Agent construction exceptions; a regression test asserts the owned client's async close is awaited exactly once. Local validation of this follow-up is pending.
+- No merge, deployment, database, secret, repository-permission, paid-resource, or production action.
+- No decision to adopt Pydantic AI has been made.
