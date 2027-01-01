@@ -1,0 +1,42 @@
+name: AGENT-06 Minimal Executor CI
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+    paths:
+      - "tools/agent06-minimal-executor-v0/**"
+      - ".github/workflows/agent06-minimal-executor-ci.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: agent06-minimal-executor-ci-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  deterministic-tests:
+    name: Python 3.12 deterministic tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: Set up Python
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: "3.12"
+
+      - name: Install tested experimental dependencies
+        working-directory: tools/agent06-minimal-executor-v0
+        run: |
+          python -m pip --version
+          python -m pip install "pydantic-ai-slim[openai]==2.85.0" "openai==3.76.1"
+          python -m pip freeze
+
+      - name: Run deterministic test suite
+        working-directory: tools/agent06-minimal-executor-v0
+        env:
+          PYTHONDONTWRITEBYTECODE: "1"
+        run: |
+          python -m unittest -v test_run_once test_pydantic_adapter
